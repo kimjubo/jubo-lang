@@ -1,0 +1,4 @@
+fn main() {
+    let name = "주보"
+    print("안녕, {name}! 1 + 2 = {1 + 2}")
+}

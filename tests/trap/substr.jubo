@@ -1,0 +1,1 @@
+fn main() { print(substr("abc", 2, 5)) }

@@ -1,0 +1,10 @@
+struct P { x: i64 }
+enum E { A(i64), B }
+fn g(a: i64) {}
+fn o(own a: [i64]) {}
+fn ge<T>(a: [T], b: T) {}
+fn h() -> i64 { return 1 }
+fn main() {
+ var x = 1
+ x += 1.5
+}

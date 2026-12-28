@@ -1,0 +1,5 @@
+Package {
+    name: "bqsort"
+    version: "0.1.0"
+    entry: "bqsort.main"
+}

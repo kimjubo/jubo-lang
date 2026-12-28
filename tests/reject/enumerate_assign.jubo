@@ -1,0 +1,2 @@
+fn main() { var a = [1]
+ for i, x in a { i = 2 } }

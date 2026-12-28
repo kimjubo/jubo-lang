@@ -1,0 +1,102 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>Jubo 실습판</title>
+<meta name="claude:search" content="Jubo 언어를 브라우저에서 바로 써 보는 실습판. 왼쪽에 코드를 쓰고 실행하면 오른쪽 화면에 결과나 오류 설명이 나온다. 도스 파일 관리자처럼 파란 바탕에 노란 글씨. 온라인 코드 편집기, 플레이그라운드.">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;600&family=IBM+Plex+Sans+KR:wght@400;600&display=swap">
+<style>
+:root{color-scheme:dark;--blue:#0A1A5C;--deep:#050E38;--yellow:#FFE14D;--cyan:#7FE3F2;--ink:#F2F5FF;--line:#3D52A8;--red:#FFB3A8}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--blue);color:var(--ink);font:16px/1.55 'IBM Plex Sans KR',sans-serif;min-height:100vh;display:flex;flex-direction:column}
+header{display:flex;flex-wrap:wrap;align-items:end;gap:8px 24px;padding:20px 20px 12px}
+h1{margin:0;font:600 44px/1 'IBM Plex Mono',monospace;letter-spacing:-.05em;color:var(--yellow)}
+header p{margin:0;color:var(--cyan)}
+nav{display:flex;gap:8px;overflow-x:auto;padding:4px 20px 12px}
+button{font:600 16px/1 'IBM Plex Sans KR',sans-serif;min-height:44px;padding:0 16px;border:1px solid var(--line);background:transparent;color:var(--ink);cursor:pointer;flex:none}
+button:hover{border-color:var(--cyan)}
+button[aria-pressed=true]{background:var(--cyan);color:#06123F;border-color:var(--cyan)}
+button:focus-visible,textarea:focus-visible{outline:3px solid var(--yellow);outline-offset:2px}
+#run{background:var(--yellow);color:#1A1500;border-color:var(--yellow);padding:0 28px}
+main{flex:1;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:16px;padding:0 20px 20px}
+section{display:flex;flex-direction:column;min-height:420px}
+.bar{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:56px}
+h2{margin:0;font-size:17px;font-weight:600;color:var(--cyan)}
+textarea,pre{flex:1;margin:0;width:100%;padding:16px;background:var(--deep);border:1px solid var(--line);color:var(--ink);font:16px/1.5 'IBM Plex Mono',monospace;border-radius:0;tab-size:4}
+textarea{resize:none;white-space:pre;overflow:auto}
+pre{overflow:auto;font-size:14px;line-height:1.35}
+pre b{color:var(--red);font-weight:600;white-space:pre-wrap;font-size:16px;line-height:1.5}
+footer{padding:0 20px 24px;color:#B9C6F5;font-size:15px}
+@media(max-width:760px){main{grid-template-columns:minmax(0,1fr)}section{min-height:360px}h1{font-size:36px}pre{font-size:11px}}
+</style>
+</head>
+<body>
+<header><h1>Jubo_</h1><p>코드를 고치고 실행을 누를 것. 설치 필요 없음.</p></header>
+<nav id="tabs" aria-label="예제"></nav>
+<main>
+<section><div class="bar"><h2><label for="src">코드</label></h2><button id="run" type="button">실행</button></div>
+<textarea id="src" spellcheck="false" autocapitalize="off" autocomplete="off" autocorrect="off"></textarea></section>
+<section><div class="bar"><h2>결과</h2><span id="time" role="status"></span></div><pre id="out" tabindex="0" aria-label="실행 결과"></pre></section>
+</main>
+<footer>이 실습판은 해석기로 돌아서 느리다. 컴퓨터에 설치한 Jubo는 기계어로 바꿔 실행한다.</footer>
+<script>
+{
+const EX=/*EX*/[];
+const $=i=>document.getElementById(i),src=$('src'),out=$('out'),run=$('run'),time=$('time');
+let cur=0,worker=null,mod=null,timer=0;
+const save=()=>{try{localStorage.setItem('jubo-src',JSON.stringify({cur,text:src.value}))}catch{}};
+const tabs=()=>{$('tabs').innerHTML=EX.map((e,i)=>`<button type="button" data-i="${i}" aria-pressed="${i===cur}">${e.n}</button>`).join('')};
+$('tabs').onclick=e=>{const b=e.target.closest('button');if(!b)return;cur=+b.dataset.i;src.value=EX[cur].c;tabs();save();go()};
+src.oninput=save;
+src.onkeydown=e=>{
+  if((e.ctrlKey||e.metaKey)&&e.key==='Enter'){e.preventDefault();go();return}
+  if(e.key==='Enter'&&!e.isComposing){
+    const s=src.selectionStart,line=src.value.slice(0,s).split('\n').pop(),pad=line.match(/^ */)[0]+(/\{\s*$/.test(line)?'    ':'');
+    if(pad){e.preventDefault();src.setRangeText('\n'+pad,s,src.selectionEnd,'end');save()}
+  }
+};
+const code=`onmessage=async e=>{
+  const {mod,text}=e.data;let w;const parts=[];let size=0;
+  const env={now:()=>performance.now()/1000,emit:(p,n)=>{const b=new Uint8Array(w.memory.buffer,p,n).slice();if(size<2e6){parts.push(b);size+=n}}};
+  try{
+    w=(await WebAssembly.instantiate(mod,{env})).exports;
+    const b=new TextEncoder().encode(text),p=w.reserve(b.length);
+    new Uint8Array(w.memory.buffer,p,b.length).set(b);
+    const t=performance.now(),r=w.run(),ms=performance.now()-t;
+    const tail=r?parts.pop():null,dec=new TextDecoder(),all=new Uint8Array(parts.reduce((a,x)=>a+x.length,0));let o=0;
+    for(const x of parts){all.set(x,o);o+=x.length}
+    postMessage({r,ms,out:dec.decode(all),err:tail?dec.decode(tail):''});
+  }catch(x){postMessage({r:3,ms:0,out:'',err:x instanceof RangeError?'멈춤: 함수 호출이 너무 깊음 (스택 넘침)':'실행 중 문제: '+x.message})}
+}`;
+const url=URL.createObjectURL(new Blob([code],{type:'text/javascript'}));
+const stop=msg=>{if(worker)worker.terminate();worker=null;clearTimeout(timer);run.textContent='실행';if(msg!==undefined)time.textContent=msg};
+async function go(){
+  if(worker){stop('중단함');return}
+  out.textContent='';time.textContent='실행 중';run.textContent='중단';
+  worker=new Worker(url);const me=worker;
+  try{
+    if(!mod){const b=Uint8Array.from(atob(self.JUBO_WASM),c=>c.charCodeAt(0));mod=await WebAssembly.compile(b)}
+  }catch(x){stop('');out.textContent='이 브라우저에서는 실행기를 열 수 없음: '+x.message;return}
+  if(worker!==me)return;
+  me.onmessage=e=>{
+    const {r,ms,out:o,err}=e.data;stop(r===1?'컴파일 안 됨':r?'멈춤':`끝 · ${ms<10?ms.toFixed(1):Math.round(ms)}ms`);
+    out.textContent=o;
+    if(err){const b=document.createElement('b');b.textContent=err;out.append(b);
+      const m=err.match(/(\d+)번째 줄/);
+      if(m){const L=src.value.split('\n'),n=+m[1]-1,a=L.slice(0,n).join('\n').length+(n?1:0);if(matchMedia('(min-width:761px)').matches){src.focus();src.setSelectionRange(a,a+(L[n]||'').length)}}}
+  };
+  me.onerror=e=>{stop('멈춤');out.textContent='실행 중 문제: '+(e.message||'')};
+  timer=setTimeout(()=>stop('20초가 지나 중단함'),20000);
+  me.postMessage({mod,text:src.value});
+}
+run.onclick=go;
+try{const s=JSON.parse(localStorage.getItem('jubo-src'));if(s&&typeof s.text==='string'){cur=EX[s.cur]?s.cur:0;src.value=s.text}}catch{}
+if(!src.value)src.value=EX[0].c;
+tabs();
+const boot=()=>go();
+const s=document.createElement('script');s.src='jubo.js';s.onload=boot;s.onerror=()=>{time.textContent='실행기를 불러오지 못함. 새로 고칠 것'};document.body.append(s);
+}
+</script>
+</body>
+</html>

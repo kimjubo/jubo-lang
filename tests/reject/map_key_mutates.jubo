@@ -1,0 +1,5 @@
+fn g(mut m: Map<i64, [i64]>) -> i64 { clear(mut m)
+ return 1 }
+fn main() { var m: Map<i64, [i64]> = map()
+ m[1] = [1]
+ print(m[g(mut m)][0]) }

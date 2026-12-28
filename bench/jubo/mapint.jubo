@@ -1,0 +1,27 @@
+// Integer keys: count, look up hits and misses, remove, read back in order.
+fn next(x: u64) -> u64 {
+    var y = x ^ (x << 13)
+    y = y ^ (y >> 7)
+    return y ^ (y << 17)
+}
+fn main() {
+    var m: Map<u64, i64> = map()
+    var x: u64 = 88172645463325252
+    for i in 0..6000000 {
+        x = next(x)
+        add(mut m, x % 1000003, 1)
+    }
+    var hits = 0
+    var total = 0
+    for i in 0..12000000 {
+        x = next(x)
+        let n = get_or(m, x % 2000003, 0)
+        if n > 0 { hits += 1 }
+        total += n
+    }
+    var gone = 0
+    for i in 0..600000 { if remove(mut m, (i * 3) as u64) { gone += 1 } }
+    var mix = 0
+    for k, v in m { mix = (mix * 31 + (k as i64) * v) & 1073741823 }
+    print(hits, total, gone, len(m), mix)
+}

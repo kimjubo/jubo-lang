@@ -1,0 +1,1 @@
+fn main() { print((1e300 * 2.0) as i64) }

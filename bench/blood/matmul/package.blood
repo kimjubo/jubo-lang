@@ -1,0 +1,5 @@
+Package {
+    name: "bmatmul"
+    version: "0.1.0"
+    entry: "bmatmul.main"
+}

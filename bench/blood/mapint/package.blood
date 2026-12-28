@@ -1,0 +1,5 @@
+Package {
+    name: "mapint"
+    version: "0.1.0"
+    entry: "mapint.main"
+}

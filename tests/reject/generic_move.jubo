@@ -1,0 +1,3 @@
+fn dup<T>(own a: T) -> [T] { let b = a
+ return [a, b] }
+fn main() { print(len(dup("x"))) }

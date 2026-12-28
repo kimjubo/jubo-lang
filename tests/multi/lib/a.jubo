@@ -1,0 +1,7 @@
+use lib.b
+fn _hidden() {}
+struct Box { _v: i64 }
+fn make() -> Box { return Box { _v: 1 } }
+fn open(b: Box) -> i64 { return b._v + b2() }
+fn b2() -> i64 { return b.two(3) }
+fn crash(a: [i64]) -> i64 { return a[9] }

@@ -1,0 +1,5 @@
+Package {
+    name: "bfib"
+    version: "0.1.0"
+    entry: "bfib.main"
+}

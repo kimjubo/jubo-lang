@@ -1,0 +1,41 @@
+fn qsort(mut a: [i64], lo0: i64, hi0: i64) {
+    var lo = lo0
+    var hi = hi0
+    while hi - lo > 16 {
+        let p = a[(lo + hi) / 2]
+        var i = lo
+        var j = hi
+        while i <= j {
+            while a[i] < p { i += 1 }
+            while a[j] > p { j -= 1 }
+            if i <= j { swap(mut a, i, j)
+                i += 1
+                j -= 1 }
+        }
+        if j - lo < hi - i { qsort(mut a, lo, j)
+            lo = i } else { qsort(mut a, i, hi)
+            hi = j }
+    }
+    for k in lo + 1..hi + 1 {
+        let v = a[k]
+        var m = k
+        while m > lo && a[m - 1] > v { a[m] = a[m - 1]
+            m -= 1 }
+        a[m] = v
+    }
+}
+fn main() {
+    let n = 20000000
+    var a = [0; n]
+    var x: u64 = 88172645463325252
+    for i in 0..n {
+        x ^= x << 13
+        x ^= x >> 7
+        x ^= x << 17
+        a[i] = (x >> 1) as i64
+    }
+    qsort(mut a, 0, n - 1)
+    var h = 0
+    for i in 0..n { h = h *% 31 +% a[i] }
+    print(h)
+}

@@ -1,0 +1,20 @@
+namespace btrees
+enum Tree { Leaf, Node(Tree, Tree) }
+fn make(d: i64) -> Tree {
+    if d == 0 { Tree.Leaf } else { Tree.Node(make(d - 1), make(d - 1)) }
+}
+fn count(t: Tree) -> i64 {
+    match t { .Leaf => 1, .Node(l, r) => 1 + count(l) + count(r) }
+}
+pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let t: i64 = 0
+    let d: i64 = 16
+    for _i in 0..200u64 { let x = make(d.black_box())
+        t += count(x) }
+    std.sys.Stdio.write_out("$t\n")?
+}
+// 
+// 
+// 
+// 
+// 

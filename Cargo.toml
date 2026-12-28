@@ -1,0 +1,12 @@
+[package]
+name = "jubo"
+version = "0.2.1"
+edition = "2021"
+description = "Jubo: a small, fast, memory-safe language with value semantics"
+license = "MIT"
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+panic = "abort"

@@ -1,0 +1,46 @@
+// Count words in generated text with an open-addressing table.
+fn main() {
+    var text = ""
+    var x: u32 = 12345
+    for i in 0..6000000 {
+        x = x *% 1103515245 +% 12345
+        append(mut text, "w")
+        append(mut text, str((x >> 16) % 5000))
+        append(mut text, " ")
+    }
+    let size = 16384
+    var starts = [0; size]
+    var ends = [0; size]
+    var counts = [0; size]
+    for r in 0..3 {
+        var i = 0
+        while i < len(text) {
+            let s = i
+            var h: u64 = 14695981039346656037
+            while text[i] != ' ' {
+                h = (h ^ (text[i] as u64)) *% 1099511628211
+                i += 1
+            }
+            var k = (h & 16383) as i64
+            while counts[k] > 0 {
+                let n = ends[k] - starts[k]
+                var same = n == i - s
+                if same {
+                    for q in 0..n { if text[starts[k] + q] != text[s + q] { same = false
+                        break } }
+                }
+                if same { break }
+                k = (k + 1) & 16383
+            }
+            if counts[k] == 0 { starts[k] = s
+                ends[k] = i }
+            counts[k] += 1
+            i += 1
+        }
+    }
+    var used = 0
+    var most = 0
+    for c in counts { if c > 0 { used += 1 }
+        most = max(most, c) }
+    print(used, most)
+}

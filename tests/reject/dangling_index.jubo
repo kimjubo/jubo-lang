@@ -1,0 +1,4 @@
+fn g(mut a: [[i64]]) -> i64 { clear(mut a)
+ return 0 }
+fn main() { var a = [[1]]
+ print(a[0][g(mut a)]) }

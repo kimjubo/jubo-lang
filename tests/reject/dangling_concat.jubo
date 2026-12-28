@@ -1,0 +1,4 @@
+fn g(mut a: [str]) -> str { clear(mut a)
+ return "x" }
+fn main() { var a = ["hello"]
+ print(a[0] + g(mut a)) }

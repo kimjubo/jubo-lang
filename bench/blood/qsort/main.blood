@@ -1,0 +1,46 @@
+namespace bqsort
+fn qsort(mut a: [i64], lo0: i64, hi0: i64) {
+    let lo = lo0
+    let hi = hi0
+    while hi - lo > 16 {
+        let p = a[((lo + hi) / 2).to_u64()]
+        let i = lo
+        let j = hi
+        while i <= j {
+            while a[i.to_u64()] < p { i += 1 }
+            while a[j.to_u64()] > p { j -= 1 }
+            if i <= j {
+                let t = a[i.to_u64()]
+                a[i.to_u64()] = a[j.to_u64()]
+                a[j.to_u64()] = t
+                i += 1
+                j -= 1
+            }
+        }
+        if j - lo < hi - i { qsort(mut a, lo, j)
+            lo = i } else { qsort(mut a, i, hi)
+            hi = j }
+    }
+    for k in lo + 1..hi + 1 {
+        let v = a[k.to_u64()]
+        let m = k
+        while m > lo && a[(m - 1).to_u64()] > v { a[m.to_u64()] = a[(m - 1).to_u64()]
+            m -= 1 }
+        a[m.to_u64()] = v
+    }
+}
+pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let n: u64 = 20000000
+    let a = Vec.filled<i64>(n, 0)
+    let x: u64 = 88172645463325252
+    for i in 0..n {
+        x = x ^ (x << 13)
+        x = x ^ (x >> 7)
+        x = x ^ (x << 17)
+        a[i] = (x >> 1).to_i64()
+    }
+    qsort(mut a, 0, n.to_i64() - 1)
+    let h: i64 = 0
+    for i in 0..n { h = h.wrapping_mul(31).wrapping_add(a[i]) }
+    std.sys.Stdio.write_out("$h\n")?
+}

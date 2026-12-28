@@ -1,0 +1,2 @@
+fn at<T>(a: [T], i: i64) -> T { return clone(a[i]) }
+fn main() { print(at(["a"], 0), at([1], 1)) }

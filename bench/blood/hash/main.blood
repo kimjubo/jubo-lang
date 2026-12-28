@@ -1,0 +1,52 @@
+namespace bhash
+pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let text = ""
+    let x: u32 = 12345
+    for _i in 0..6000000u64 {
+        x = x.wrapping_mul(1103515245).wrapping_add(12345)
+        text.push("w")
+        std.text.push_u64(mut text, ((x >> 16) % 5000).to_u64())
+        text.push(" ")
+    }
+    let b: [u8] = text
+    let size: u64 = 16384
+    let starts = Vec.filled<u64>(size, 0)
+    let ends = Vec.filled<u64>(size, 0)
+    let counts = Vec.filled<i64>(size, 0)
+    for _r in 0..3u64 {
+        let i: u64 = 0
+        while i < b.len() {
+            let s = i
+            let h: u64 = 14695981039346656037
+            while b[i] != 32 {
+                h = (h ^ b[i].to_u64()).wrapping_mul(1099511628211)
+                i += 1
+            }
+            let k = h & 16383
+            while counts[k] > 0 {
+                let n = ends[k] - starts[k]
+                let same = n == i - s
+                if same {
+                    for q in 0..n { if b[starts[k] + q] != b[s + q] { same = false
+                        break } }
+                }
+                if same { break }
+                k = (k + 1) & 16383
+            }
+            if counts[k] == 0 { starts[k] = s
+                ends[k] = i }
+            counts[k] += 1
+            i += 1
+        }
+    }
+    let used: i64 = 0
+    let most: i64 = 0
+    for c in counts { if c > 0 { used += 1 }
+        if c > most { most = c } }
+    std.sys.Stdio.write_out("$used $most\n")?
+}
+// 
+// 
+// 
+// 
+// 

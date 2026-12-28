@@ -1,0 +1,67 @@
+// 타입 공용 함수와 구조체, 해시 맵
+struct Pair<A, B> { first: A, second: B }
+
+enum List<T> { End, Cons(T, List<T>) }
+
+fn length<T>(l: List<T>) -> i64 {
+    match l {
+        End => return 0
+        Cons(_x, rest) => return 1 + length(rest)
+    }
+}
+
+fn largest<T>(a: [T]) -> Option<T> {
+    if len(a) == 0 { return Option.None }
+    var best = 0
+    for i, x in a { if x > a[best] { best = i } }
+    return Option.Some(clone(a[best]))
+}
+
+fn swap_pair<A, B>(p: Pair<A, B>) -> Pair<B, A> {
+    return Pair { first: clone(p.second), second: clone(p.first) }
+}
+
+fn sort_by_value<K>(m: Map<K, i64>) -> [Pair<K, i64>] {
+    var out: [Pair<K, i64>] = []
+    for k, v in m { push(mut out, Pair { first: clone(k), second: v }) }
+    for i in 1..len(out) {
+        var j = i
+        while j > 0 && out[j - 1].second < out[j].second {
+            swap(mut out, j, j - 1)
+            j -= 1
+        }
+    }
+    return out
+}
+
+fn main() {
+    print(or(largest([3, 9, 2]), 0), or(largest(["가", "다", "나"]), "없음"), or(largest([1.5, 0.5]), 0.0))
+    let q = swap_pair(Pair { first: "넷", second: 4 })
+    print(q.first, q.second)
+    let l = List.Cons(1, List.Cons(2, List.End))
+    print("길이", length(l))
+
+    var count: Map<str, i64> = map()
+    for w in ["사과", "배", "사과", "감", "사과", "감"] { add(mut count, w, 1) }
+    for p in sort_by_value(count) { print(p.first, p.second) }
+    count["귤"] = 7
+    count["배"] += 10
+    print(count["귤"], count["배"], len(count), has(count, "무"), count.get_or("무", -1))
+    remove(mut count, "사과")
+    for k, v in count { write(k, "=", v, " ") }
+    print()
+
+    var grid: Map<i64, Map<str, [i64]>> = map()
+    grid[3] = map()
+    grid[3]["a"] = [1, 2]
+    push(mut grid[3]["a"], 5)
+    print(sum(grid[3]["a"]), grid[3]["a"][2])
+    var big: Map<i64, i64> = map()
+    for i in 0..1000 { big[i * 7919] = i }
+    for i in 0..1000 { if i % 3 != 0 { remove(mut big, i * 7919) } }
+    var t = 0
+    for i in 0..1000 { t += get_or(big, i * 7919, 0) }
+    print(len(big), t)
+    clear(mut big)
+    print(len(big), is_some(get(big, 0)))
+}

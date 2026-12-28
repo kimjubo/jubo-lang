@@ -1,0 +1,9 @@
+const UNIT = "cm"
+struct Size { w: f64, h: f64 }
+enum Shape { Circle(f64), Rect(Size) }
+fn area(s: Shape) -> f64 {
+    match s {
+        Circle(r) => return 3.14 * r * r
+        Rect(z) => return z.w * z.h
+    }
+}

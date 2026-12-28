@@ -1,0 +1,4 @@
+fn main() { var m: Map<str, i64> = map()
+ m["a"] = 1
+ print(m["a"])
+ m["b"] += 1 }

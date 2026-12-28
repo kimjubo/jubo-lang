@@ -1,0 +1,3 @@
+struct P<A> { x: A }
+fn f(p: P<i64, i64>) {}
+fn main() {}

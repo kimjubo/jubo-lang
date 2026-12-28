@@ -1,0 +1,2 @@
+fn main() { let m = map()
+ print(1) }

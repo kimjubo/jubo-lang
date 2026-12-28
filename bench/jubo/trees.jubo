@@ -1,0 +1,16 @@
+enum Tree { Leaf, Node(Tree, Tree) }
+fn make(d: i64) -> Tree {
+    if d == 0 { return Tree.Leaf }
+    return Tree.Node(make(d - 1), make(d - 1))
+}
+fn count(t: Tree) -> i64 {
+    match t {
+        Leaf => return 1
+        Node(l, r) => return 1 + count(l) + count(r)
+    }
+}
+fn main() {
+    var t = 0
+    for i in 0..200 { t += count(make(16)) }
+    print(t)
+}

@@ -1,0 +1,2 @@
+fn f<T>(a: T) { f([clone(a)]) }
+fn main() { f(1) }

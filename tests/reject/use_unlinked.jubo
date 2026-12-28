@@ -1,0 +1,1 @@
+fn main() { print(cart.total(1)) }

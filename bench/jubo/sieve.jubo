@@ -1,0 +1,18 @@
+fn main() {
+    let n = 100000000
+    var s = [true; n + 1]
+    s[0] = false
+    s[1] = false
+    var i = 2
+    while i * i <= n {
+        if s[i] {
+            var j = i * i
+            while j <= n { s[j] = false
+                j += i }
+        }
+        i += 1
+    }
+    var c = 0
+    for x in s { if x { c += 1 } }
+    print(c)
+}

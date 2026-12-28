@@ -1,0 +1,29 @@
+namespace words
+pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let text = ""
+    let x: u32 = 12345
+    for _i in 0..4000000u64 {
+        x = x.wrapping_mul(1103515245).wrapping_add(12345)
+        text.push("word")
+        std.text.push_u64(mut text, ((x >> 12) % 100000).to_u64())
+        text.push(" ")
+    }
+    let b: [u8] = text
+    let m: Map<str, i64> = Map.new()
+    let i: u64 = 0
+    while i < b.len() {
+        let s = i
+        while b[i] != 32 { i += 1 }
+        m.update_or_insert_str(text[s..i], || 1, |mut c| c += 1)
+        i += 1
+    }
+    let most: i64 = 0
+    let mix: i64 = 0
+    let ks = m.keys_view()
+    let vs = m.values_view()
+    for j in 0..ks.len() {
+        if vs[j] > most { most = vs[j] }
+        mix = (mix * 31 + ks[j].len().to_i64() * vs[j]) & 1073741823
+    }
+    std.sys.Stdio.write_out("${m.len()} $most $mix\n")?
+}

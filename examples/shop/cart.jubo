@@ -1,0 +1,8 @@
+struct Cart { _items: Map<str, i64> }
+fn empty() -> Cart { return Cart { _items: map() } }
+fn put(mut c: Cart, name: str, n: i64) { add(mut c._items, name, n) }
+fn total(c: Cart) -> i64 {
+    var t = 0
+    for _k, v in c._items { t += v }
+    return t
+}

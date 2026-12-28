@@ -1,0 +1,3 @@
+use lib.a
+fn main() { let b = a.make()
+ print(b._v) }

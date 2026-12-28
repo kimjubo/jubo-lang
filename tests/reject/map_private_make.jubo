@@ -1,0 +1,1 @@
+fn main() { let m: Map<i64, i64> = Map { _keys: [], _vals: [], _slots: [] } }

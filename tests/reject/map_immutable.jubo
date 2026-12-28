@@ -1,0 +1,2 @@
+fn main() { let m: Map<i64, i64> = map()
+ m[1] = 2 }

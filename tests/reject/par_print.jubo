@@ -1,0 +1,2 @@
+fn p(i: i64) { print(i) }
+fn main() { par for i in 0..9 { p(i) } }

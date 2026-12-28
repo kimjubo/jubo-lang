@@ -1,0 +1,11 @@
+use geo.shapes
+use cart
+
+fn main() {
+    let s = shapes.Shape.Rect(shapes.Size { w: 2.0, h: 3.0 })
+    print(shapes.area(s), shapes.UNIT)
+    var c = cart.empty()
+    cart.put(mut c, "연필", 3)
+    cart.put(mut c, "연필", 2)
+    print(cart.total(c))
+}

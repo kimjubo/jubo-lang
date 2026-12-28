@@ -1,0 +1,2 @@
+fn main() { var m: Map<i64, i64> = map()
+ par for i in 0..9 { m[i] = i } }

@@ -1,0 +1,119 @@
+// 모든 프로그램에 들어 있는 부분. Jubo로 썼다.
+
+enum Option<T> { None, Some(T) }
+
+fn is_some<T>(o: Option<T>) -> bool {
+    match o { Some(_v) => return true
+        None => return false }
+}
+// 값이 있으면 그 값, 없으면 d.
+fn or<T>(o: Option<T>, own d: T) -> T {
+    match o { Some(v) => return clone(v)
+        None => return d }
+}
+
+// 넣은 순서대로 _keys와 _vals에 쌓고, _slots에서 찾는다.
+// 한 칸은 해시 위쪽 32비트와 (자리 번호 + 1). 0은 빈 칸.
+struct Map<K, V> { _keys: [K], _vals: [V], _slots: [u64] }
+
+fn map<K, V>() -> Map<K, V> {
+    return Map { _keys: [], _vals: [], _slots: [] }
+}
+fn _find<K, V>(m: Map<K, V>, k: K) -> i64 {
+    let n = len(m._slots)
+    if n == 0 { return -1 }
+    let tag = _hash(k) >> 32
+    var i = (tag as i64) & (n - 1)
+    while true {
+        let s = m._slots[i]
+        if s == 0 { return -1 }
+        if s >> 32 == tag {
+            let j = ((s & 4294967295) as i64) - 1
+            if m._keys[j] == k { return j }
+        }
+        i = (i + 1) & (n - 1)
+    }
+}
+fn _slot(mut slots: [u64], s: u64) {
+    let n = len(slots)
+    var i = ((s >> 32) as i64) & (n - 1)
+    while slots[i] != 0 { i = (i + 1) & (n - 1) }
+    slots[i] = s
+}
+fn _new<K, V>(mut m: Map<K, V>, k: K, own v: V) {
+    let n = len(m._slots)
+    let used = len(m._keys)
+    assert(used < 4294967294, "맵이 너무 큼")
+    if used * 4 >= n * 3 {
+        var bigger = [0 as u64; max(n * 2, 8)]
+        for s in m._slots { if s != 0 { _slot(mut bigger, s) } }
+        m._slots = bigger
+    }
+    _slot(mut m._slots, ((_hash(k) >> 32) << 32) | ((used + 1) as u64))
+    push(mut m._keys, clone(k))
+    push(mut m._vals, v)
+}
+fn _set<K, V>(own v: V, mut m: Map<K, V>, k: K) {
+    let j = _find(m, k)
+    if j >= 0 { m._vals[j] = v } else { _new(mut m, k, v) }
+}
+fn has<K, V>(m: Map<K, V>, k: K) -> bool { return _find(m, k) >= 0 }
+fn get<K, V>(m: Map<K, V>, k: K) -> Option<V> {
+    let j = _find(m, k)
+    if j < 0 { return Option.None }
+    return Option.Some(clone(m._vals[j]))
+}
+fn get_or<K, V>(m: Map<K, V>, k: K, own d: V) -> V {
+    let j = _find(m, k)
+    if j < 0 { return d }
+    return clone(m._vals[j])
+}
+// 없으면 v를 넣고, 있으면 더한다.
+fn add<K, V>(mut m: Map<K, V>, k: K, own v: V) {
+    let j = _find(m, k)
+    if j >= 0 { m._vals[j] += v } else { _new(mut m, k, v) }
+}
+fn keys<K, V>(m: Map<K, V>) -> [K] { return clone(m._keys) }
+fn values<K, V>(m: Map<K, V>) -> [V] { return clone(m._vals) }
+fn _clear<K, V>(mut m: Map<K, V>) {
+    clear(mut m._keys)
+    clear(mut m._vals)
+    clear(mut m._slots)
+}
+// 자리 번호 j를 가리키는 칸.
+fn _where<K>(slots: [u64], k: K, j: i64) -> i64 {
+    let n = len(slots)
+    var i = ((_hash(k) >> 32) as i64) & (n - 1)
+    while (slots[i] & 4294967295) as i64 != j + 1 { i = (i + 1) & (n - 1) }
+    return i
+}
+// 마지막 것이 빈자리로 옮겨 온다. 지운 것이 있으면 true.
+fn remove<K, V>(mut m: Map<K, V>, k: K) -> bool {
+    let j = _find(m, k)
+    if j < 0 { return false }
+    let n = len(m._slots)
+    let last = len(m._keys) - 1
+    var hole = _where(m._slots, m._keys[j], j)
+    if j != last {
+        let w = _where(m._slots, m._keys[last], last)
+        m._slots[w] = ((m._slots[w] >> 32) << 32) | ((j + 1) as u64)
+        swap(mut m._keys, j, last)
+        swap(mut m._vals, j, last)
+    }
+    let _k = pop(mut m._keys)
+    let _v = pop(mut m._vals)
+    // 뒤에 이어진 칸을 당겨 빈 칸을 메운다.
+    var i = hole
+    while true {
+        i = (i + 1) & (n - 1)
+        let s = m._slots[i]
+        if s == 0 { break }
+        let home = ((s >> 32) as i64) & (n - 1)
+        if (i - home) & (n - 1) >= (i - hole) & (n - 1) {
+            m._slots[hole] = s
+            hole = i
+        }
+    }
+    m._slots[hole] = 0
+    return true
+}

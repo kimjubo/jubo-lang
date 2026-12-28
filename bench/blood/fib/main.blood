@@ -1,0 +1,7 @@
+namespace bfib
+fn fib(n: i64) -> i64 { if n < 2 { n } else { fib(n - 1) + fib(n - 2) } }
+pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let n: i64 = 44
+    let r = fib(n.black_box())
+    std.sys.Stdio.write_out("$r\n")?
+}

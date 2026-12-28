@@ -1,0 +1,1 @@
+fn main() { print((len(args()) + 300) as u8) }

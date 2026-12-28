@@ -1,0 +1,5 @@
+Package {
+    name: "bnbody"
+    version: "0.1.0"
+    entry: "bnbody.main"
+}

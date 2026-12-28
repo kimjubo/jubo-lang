@@ -1,0 +1,2 @@
+fn main() { var m: Map<i64, i64> = map()
+ push(mut m._keys, 1) }

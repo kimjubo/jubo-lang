@@ -1,0 +1,3 @@
+struct P { x: i64 }
+fn big<T>(a: T, b: T) -> bool { return a > b }
+fn main() { print(big(P { x: 1 }, P { x: 2 })) }

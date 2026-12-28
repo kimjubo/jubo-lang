@@ -1,0 +1,2 @@
+fn main() { let m = Option.None
+ print(1) }

@@ -1,0 +1,26 @@
+// Count the words of a text with a string-keyed map.
+fn main() {
+    var text = ""
+    var x: u32 = 12345
+    for i in 0..4000000 {
+        x = x *% 1103515245 +% 12345
+        append(mut text, "word")
+        append(mut text, str((x >> 12) % 100000))
+        append(mut text, " ")
+    }
+    var m: Map<str, i64> = map()
+    var i = 0
+    while i < len(text) {
+        let s = i
+        while text[i] != ' ' { i += 1 }
+        add(mut m, substr(text, s, i), 1)
+        i += 1
+    }
+    var most = 0
+    var mix = 0
+    for k, v in m {
+        most = max(most, v)
+        mix = (mix * 31 + len(k) * v) & 1073741823
+    }
+    print(len(m), most, mix)
+}

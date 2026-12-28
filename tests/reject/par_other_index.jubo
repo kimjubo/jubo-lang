@@ -1,0 +1,2 @@
+fn main() { var a = [0; 10]
+ par for i in 0..9 { a[i] = a[i + 1] } }

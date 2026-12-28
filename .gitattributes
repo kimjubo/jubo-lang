@@ -1,0 +1,8 @@
+*.jubo text eol=lf
+*.sh text eol=lf
+*.c text eol=lf
+*.ll text eol=lf
+*.rs text eol=lf
+*.md text eol=lf
+tests/pass/bom.jubo -text
+bin/* binary

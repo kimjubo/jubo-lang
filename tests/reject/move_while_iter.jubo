@@ -1,0 +1,4 @@
+fn eat(own a: [i64]) {}
+fn main() { let a = [1]
+ for x in a { eat(a)
+ break } }

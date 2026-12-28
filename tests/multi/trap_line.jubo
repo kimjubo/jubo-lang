@@ -1,0 +1,2 @@
+use lib.a
+fn main() { print(a.crash([1])) }

@@ -1,0 +1,3 @@
+struct A<T> { x: A<T>, y: T }
+fn f(a: A<i64>) {}
+fn main() {}

@@ -1,0 +1,80 @@
+// 언어 둘러보기
+struct Point { x: f64, y: f64 }
+
+enum Shape {
+    Circle(Point, f64),
+    Rect(Point, Point),
+    Group([Shape]),
+}
+
+const TAU = 6.283185307179586
+
+fn area(s: Shape) -> f64 {
+    match s {
+        Circle(_c, r) => return TAU / 2.0 * r * r
+        Rect(a, b) => return abs(b.x - a.x) * abs(b.y - a.y)
+        Group(items) => {
+            var total = 0.0
+            for i in items { total += area(i) }
+            return total
+        }
+    }
+}
+
+fn sort(mut a: [i64]) {
+    for i in 1..len(a) {
+        var j = i
+        while j > 0 && a[j - 1] > a[j] {
+            swap(mut a, j, j - 1)
+            j -= 1
+        }
+    }
+}
+
+fn words(text: str) -> [str] {
+    var out: [str] = []
+    var start = 0
+    for i in 0..len(text) {
+        if text[i] == ' ' {
+            if i > start { push(mut out, substr(text, start, i)) }
+            start = i + 1
+        }
+    }
+    if len(text) > start { push(mut out, substr(text, start, len(text))) }
+    return out
+}
+
+fn main() {
+    let p = Point { x: 0.0, y: 0.0 }
+    let g = Shape.Group([
+        Shape.Circle(p, 1.0),
+        Shape.Rect(p, Point { x: 3.0, y: 4.0 }),
+    ])
+    print("넓이:", area(g))
+    var a = [5, 3, 9, -1, 7]
+    sort(mut a)
+    for x in a { write(x, " ") }
+    print()
+    var ws = words("the quick  brown fox")
+    push(mut ws, "!")
+    var line = ""
+    for w in ws { line += w + "|" }
+    print(line, len(ws))
+    let b = clone(a)
+    a[0] = 100
+    print(b[0], a[0], sum(a), 7 / 2, -7 % 3, 1.0 / 3.0, 1e100, 300 as f64)
+    var grid = [[0; 3]; 2]
+    grid[1][2] = 5
+    grid[0] = [1, 2, 3]
+    print(grid[1][2] + grid[0][1], pop(mut grid[0]))
+    par for i in 0..len(a) { a[i] = a[i] * 2 }
+    print(a[0], a[4])
+    let bye = b
+    print(len(bye))
+}
+
+test "정렬" {
+    var a = [3, 1, 2]
+    sort(mut a)
+    assert(a[0] == 1 && a[2] == 3)
+}

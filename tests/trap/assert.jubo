@@ -1,0 +1,3 @@
+fn main() { print("before")
+ let n = len(args())
+ assert(n == 1, "n은 {n}") }

@@ -1,0 +1,496 @@
+/* Jubo runtime: memory failures, printing, files, threads. Compiled once and cached. */
+#define _GNU_SOURCE
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <math.h>
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#include <io.h>
+#include <fcntl.h>
+#else
+#include <pthread.h>
+#include <signal.h>
+#include <unistd.h>
+#include <time.h>
+#include <sys/resource.h>
+#endif
+
+typedef struct { uint8_t *data; int64_t len; int64_t cap; } Vec;
+extern void jubo_main(void);
+extern const char *const jubo_files[]; /* a line is file number << 20 | line */
+static int g_argc;
+static char **g_argv;
+static char outb[1 << 16];
+static size_t outn;
+
+static void flush_out(void) {
+    if (outn) fwrite(outb, 1, outn, stdout);
+    outn = 0;
+    fflush(stdout);
+}
+#ifdef _WIN32
+static CRITICAL_SECTION trap_mu;
+static void trap_lock(void) { EnterCriticalSection(&trap_mu); }
+#else
+static pthread_mutex_t trap_mu = PTHREAD_MUTEX_INITIALIZER;
+static void trap_lock(void) { pthread_mutex_lock(&trap_mu); }
+#endif
+/* Only the first failure is reported; the process ends while the lock is held. */
+_Noreturn static void die(const char *msg, size_t n, int32_t line) {
+    trap_lock();
+    flush_out();
+    fwrite("멈춤: ", 1, sizeof("멈춤: ") - 1, stderr);
+    fwrite(msg, 1, n, stderr);
+    int f = line >> 20, n1 = line & 0xFFFFF;
+    if (f) fprintf(stderr, " (%s %d번째 줄)", jubo_files[f], n1);
+    else if (line) fprintf(stderr, " (%d번째 줄)", n1);
+    fputc('\n', stderr);
+    fflush(stderr);
+    _Exit(101);
+}
+#define DIE(line, ...) do { char b_[256]; int n_ = snprintf(b_, sizeof b_, __VA_ARGS__); die(b_, (size_t)n_, line); } while (0)
+
+_Noreturn void jubo_trap_overflow(int32_t line) { DIE(line, "숫자가 타입 범위를 넘침"); }
+_Noreturn void jubo_trap_div0(int32_t line) { DIE(line, "0으로 나눔"); }
+_Noreturn void jubo_trap_index(int64_t i, int64_t len, int32_t sg, int32_t line) {
+    if (sg) DIE(line, "번호 %lld: 범위 밖 (길이 %lld)", (long long)i, (long long)len);
+    DIE(line, "번호 %llu: 범위 밖 (길이 %lld)", (unsigned long long)i, (long long)len);
+}
+_Noreturn void jubo_trap_shift(int64_t i, int32_t sg, int32_t bits, int32_t line) {
+    if (sg) DIE(line, "%lld칸은 밀 수 없음. %d칸 미만이어야 함", (long long)i, bits);
+    DIE(line, "%llu칸은 밀 수 없음. %d칸 미만이어야 함", (unsigned long long)i, bits);
+}
+_Noreturn void jubo_trap_cast(int64_t i, int32_t sg, const char *ty, int32_t line) {
+    if (sg) DIE(line, "%lld: %s에 안 들어감", (long long)i, ty);
+    DIE(line, "%llu: %s에 안 들어감", (unsigned long long)i, ty);
+}
+_Noreturn void jubo_trap_len(int64_t n, int32_t line) { DIE(line, "배열 길이가 %lld", (long long)n); }
+_Noreturn void jubo_trap_pop(int32_t line) { DIE(line, "빈 배열에서 pop"); }
+_Noreturn void jubo_trap_substr(int64_t a, int64_t b, int64_t n, int32_t line) { DIE(line, "자르는 범위 %lld..%lld가 잘못됨. 길이는 %lld", (long long)a, (long long)b, (long long)n); }
+_Noreturn void jubo_trap_msg(const char *p, int64_t n, int32_t line) { die(p, (size_t)n, line); }
+_Noreturn void jubo_trap_key(int32_t line) { DIE(line, "맵에 없는 열쇠"); }
+_Noreturn void jubo_trap_oom(void) { DIE(0, "메모리 부족"); }
+
+static void *xmalloc(size_t n) { void *p = malloc(n ? n : 1); if (!p) jubo_trap_oom(); return p; }
+
+/* Blocks of up to 1024 bytes come from per-thread free lists, one per 16-byte step.
+   The compiler inlines the fast path; see ALLOC in llvm.rs. */
+#ifdef JUBO_PLAIN_ALLOC
+static void *get(size_t n) { return xmalloc(n); }
+static void put(void *p, size_t n) { (void)n; free(p); }
+#else
+_Thread_local void *jubo_free_lists[65];
+static _Thread_local char *bump, *bump_end;
+static _Thread_local size_t chunk;
+void *jubo_refill(int64_t cls) {
+    size_t sz = (size_t)(cls ? cls : 1) * 16;
+    size_t n = 4096 / sz;
+    if ((size_t)(bump_end - bump) < n * sz) {
+        chunk = chunk ? (chunk < ((size_t)1 << 22) ? chunk * 2 : chunk) : 65536;
+        bump = xmalloc(chunk + 16);
+        bump_end = bump + chunk;
+        bump = (char *)(((uintptr_t)bump + 15) & ~(uintptr_t)15);
+    }
+    char *p = bump;
+    bump += n * sz;
+    for (size_t i = 1; i < n; i++) *(void **)(p + i * sz) = i + 1 < n ? p + (i + 1) * sz : 0;
+    jubo_free_lists[cls] = n > 1 ? p + sz : 0;
+    return p;
+}
+static void *get(size_t n) {
+    if (n > 1024) return xmalloc(n);
+    size_t c = (n + 15) / 16;
+    void **p = jubo_free_lists[c];
+    if (!p) return jubo_refill((int64_t)c);
+    jubo_free_lists[c] = *p;
+    return p;
+}
+static void put(void *p, size_t n) {
+    if (n > 1024) { free(p); return; }
+    size_t c = (n + 15) / 16;
+    *(void **)p = jubo_free_lists[c];
+    jubo_free_lists[c] = p;
+}
+#endif
+void *jubo_zeroed(int64_t n) {
+    if (n > 1024) { void *p = calloc((size_t)n, 1); if (!p) jubo_trap_oom(); return p; }
+    void *p = get((size_t)n);
+    memset(p, 0, (size_t)n);
+    return p;
+}
+
+/* Grow so that `need` elements fit. */
+void jubo_grow(Vec *v, int64_t need, int64_t size) {
+    int64_t cap = v->cap < 4 ? 8 : v->cap * 2;
+    if (size == 1 && cap < 32) cap = 32;
+    if (cap < need) cap = need;
+    if (cap > INT64_MAX / 2 / size) jubo_trap_oom();
+    size_t old = (size_t)(v->cap * size), now = (size_t)(cap * size);
+    void *p;
+    if (old > 1024) { p = realloc(v->data, now); if (!p) jubo_trap_oom(); }
+    else {
+        p = get(now);
+        if (v->len) memcpy(p, v->data, (size_t)(v->len * size));
+        if (old) put(v->data, old);
+    }
+    v->data = p;
+    v->cap = cap;
+}
+
+int64_t jubo_fmt_i64(char *b, int64_t v) {
+    char t[24];
+    int n = 0, k = 0;
+    uint64_t u = v < 0 ? 0 - (uint64_t)v : (uint64_t)v;
+    do { t[n++] = (char)('0' + u % 10); u /= 10; } while (u);
+    if (v < 0) b[k++] = '-';
+    while (n) b[k++] = t[--n];
+    return k;
+}
+int64_t jubo_fmt_u64(char *b, uint64_t u) {
+    char t[24];
+    int n = 0, k = 0;
+    do { t[n++] = (char)('0' + u % 10); u /= 10; } while (u);
+    while (n) b[k++] = t[--n];
+    return k;
+}
+int64_t jubo_fmt_bool(char *b, int32_t v) { memcpy(b, v ? "true" : "false", v ? 4 : 5); return v ? 4 : 5; }
+/* Shortest decimal that reads back as the same number. b holds at least 40 bytes. */
+int64_t jubo_fmt_f64(char *b, double x) {
+    if (x != x) { memcpy(b, "nan", 3); return 3; }
+    if (isinf(x)) { memcpy(b, x > 0 ? "inf" : "-inf", 4); return x > 0 ? 3 : 4; }
+    if (x == 0) { memcpy(b, signbit(x) ? "-0.0" : "0.0", 4); return signbit(x) ? 4 : 3; }
+    char *o = b;
+    if (fabs(x) < 1e15 && x == (double)(int64_t)x) { o += jubo_fmt_i64(o, (int64_t)x); *o++ = '.'; *o++ = '0'; return o - b; }
+    char t[48];
+    for (int p = 0; p < 17; p++) { snprintf(t, sizeof t, "%.*e", p, x); if (strtod(t, 0) == x) break; }
+    char d[24];
+    int n = 0, e = 0;
+    char *s = t;
+    if (*s == '-') { *o++ = '-'; s++; }
+    for (; *s && *s != 'e'; s++) if (*s >= '0' && *s <= '9') d[n++] = *s;
+    if (*s == 'e') e = atoi(s + 1);
+    while (n > 1 && d[n - 1] == '0') n--;
+    if (e >= 0 && e < 16) {
+        for (int i = 0; i <= e; i++) *o++ = i < n ? d[i] : '0';
+        *o++ = '.';
+        if (n <= e + 1) *o++ = '0';
+        for (int i = e + 1; i < n; i++) *o++ = d[i];
+    } else if (e < 0 && e >= -5) {
+        *o++ = '0'; *o++ = '.';
+        for (int i = 0; i < -e - 1; i++) *o++ = '0';
+        for (int i = 0; i < n; i++) *o++ = d[i];
+    } else {
+        *o++ = d[0]; *o++ = '.';
+        if (n == 1) *o++ = '0';
+        for (int i = 1; i < n; i++) *o++ = d[i];
+        *o++ = 'e';
+        o += jubo_fmt_i64(o, e);
+    }
+    return o - b;
+}
+void jubo_out(const char *p, int64_t n) {
+    if (outn + (size_t)n > sizeof outb) { flush_out(); if ((size_t)n > sizeof outb) { fwrite(p, 1, (size_t)n, stdout); return; } }
+    memcpy(outb + outn, p, (size_t)n);
+    outn += (size_t)n;
+}
+int32_t jubo_strcmp(const uint8_t *a, int64_t an, const uint8_t *b, int64_t bn) {
+    int64_t n = an < bn ? an : bn;
+    int c = n ? memcmp(a, b, (size_t)n) : 0;
+    return c ? c : (an > bn) - (an < bn);
+}
+
+#define CHUNK ((int64_t)1 << 30)
+#define SUMFN(name, T, LO, HI) \
+__int128 name(const T *a, int64_t n) { \
+    __int128 s = 0; \
+    while (n > 0) { \
+        int64_t m = n < CHUNK ? n : CHUNK; \
+        int64_t lo = 0, hi = 0; \
+        for (int64_t i = 0; i < m; i++) { lo += (int64_t)(LO); hi += (int64_t)(HI); } \
+        s += (__int128)hi * ((__int128)1 << 32) + lo; \
+        a += m; n -= m; \
+    } \
+    return s; \
+}
+static SUMFN(sum_i64, int64_t, (uint32_t)a[i], a[i] >> 32)
+static SUMFN(sum_u64, uint64_t, (uint32_t)a[i], a[i] >> 32)
+static SUMFN(sum_i32, int32_t, a[i], 0)
+static SUMFN(sum_u32, uint32_t, a[i], 0)
+static SUMFN(sum_u8, uint8_t, a[i], 0)
+static int64_t fit(__int128 s, int32_t line) { if (s > INT64_MAX || s < INT64_MIN) jubo_trap_overflow(line); return (int64_t)s; }
+int64_t jubo_sum_i64(const int64_t *a, int64_t n, int32_t line) { return fit(sum_i64(a, n), line); }
+int64_t jubo_sum_i32(const int32_t *a, int64_t n, int32_t line) { return fit(sum_i32(a, n), line); }
+int64_t jubo_sum_u32(const uint32_t *a, int64_t n, int32_t line) { return fit(sum_u32(a, n), line); }
+int64_t jubo_sum_u8(const uint8_t *a, int64_t n, int32_t line) { return fit(sum_u8(a, n), line); }
+uint64_t jubo_sum_u64(const uint64_t *a, int64_t n, int32_t line) { __int128 s = sum_u64(a, n); if (s > UINT64_MAX) jubo_trap_overflow(line); return (uint64_t)s; }
+/* Eight running totals: the same answer on every machine, and room for SIMD. */
+double jubo_sum_f64(const double *a, int64_t n, int32_t line) {
+    (void)line;
+    double l[8] = {0};
+    int64_t i = 0;
+    for (; i + 8 <= n; i += 8) for (int k = 0; k < 8; k++) l[k] += a[i + k];
+    for (; i < n; i++) l[i & 7] += a[i];
+    return ((l[0] + l[4]) + (l[2] + l[6])) + ((l[1] + l[5]) + (l[3] + l[7]));
+}
+
+static char *cstr(const uint8_t *p, int64_t n) { char *s = xmalloc((size_t)n + 1); if (n) memcpy(s, p, (size_t)n); s[n] = 0; return s; }
+static void slurp(Vec *out, FILE *f) {
+    out->data = 0; out->len = 0; out->cap = 0;
+    for (;;) {
+        if (out->cap - out->len < 65536) jubo_grow(out, out->len + 65536, 1);
+        size_t r = fread(out->data + out->len, 1, (size_t)(out->cap - out->len), f);
+        if (!r) break;
+        out->len += (int64_t)r;
+    }
+}
+_Noreturn static void die_file(const char *what, const char *name, int32_t line) {
+    size_t n = strlen(what) + strlen(name);
+    char *m = xmalloc(n + 1);
+    strcpy(m, what); strcat(m, name);
+    die(m, n, line);
+}
+#ifdef _WIN32
+static FILE *open_utf8(const char *n, const wchar_t *mode) {
+    wchar_t w[4096];
+    if (!MultiByteToWideChar(CP_UTF8, 0, n, -1, w, 4096)) return 0;
+    return _wfopen(w, mode);
+}
+#define OPEN_R(n) open_utf8(n, L"rb")
+#define OPEN_W(n) open_utf8(n, L"wb")
+#else
+#define OPEN_R(n) fopen(n, "rb")
+#define OPEN_W(n) fopen(n, "wb")
+#endif
+void jubo_read_file(Vec *out, const uint8_t *p, int64_t n, int32_t line) {
+    char *name = cstr(p, n);
+    FILE *f = OPEN_R(name);
+    if (!f) die_file("파일을 읽을 수 없음: ", name, line);
+    slurp(out, f);
+    if (ferror(f)) die_file("파일을 읽을 수 없음: ", name, line);
+    fclose(f);
+    free(name);
+}
+void jubo_write_file(const uint8_t *p, int64_t n, const uint8_t *d, int64_t dn, int32_t line) {
+    char *name = cstr(p, n);
+    FILE *f = OPEN_W(name);
+    if (!f) die_file("파일을 쓸 수 없음: ", name, line);
+    size_t w = dn ? fwrite(d, 1, (size_t)dn, f) : 0;
+    if (fclose(f) || w != (size_t)dn) die_file("파일을 쓸 수 없음: ", name, line);
+    free(name);
+}
+void jubo_input(Vec *out) { slurp(out, stdin); }
+void jubo_args(Vec *out) {
+    int n = g_argc > 1 ? g_argc - 1 : 0;
+    Vec *v = get((size_t)(n + 1) * sizeof(Vec));
+    for (int i = 0; i < n; i++) {
+        int64_t l = (int64_t)strlen(g_argv[i + 1]);
+        v[i].data = get((size_t)l + 1);
+        memcpy(v[i].data, g_argv[i + 1], (size_t)l);
+        v[i].len = l; v[i].cap = l + 1;
+    }
+    out->data = (uint8_t *)v; out->len = n; out->cap = n + 1;
+}
+static char *trimmed(const uint8_t **p, int64_t *n) {
+#define SP(c) ((c) == ' ' || (c) == '\t' || (c) == '\r' || (c) == '\n')
+    const uint8_t *s = *p; int64_t k = *n;
+    while (k && SP(s[0])) { s++; k--; }
+    while (k && SP(s[k - 1])) k--;
+    *p = s; *n = k;
+    return cstr(s, k);
+}
+_Noreturn static void bad_num(const uint8_t *p, int64_t n, int32_t line) { char *s = cstr(p, n); die_file("숫자가 아님: ", s, line); }
+int64_t jubo_parse_int(const uint8_t *p, int64_t n, int32_t line) {
+    const uint8_t *s = p; int64_t k = n;
+    free(trimmed(&s, &k));
+    int neg = k && s[0] == '-';
+    int64_t i = neg, v = 0;
+    if (i == k) bad_num(p, n, line);
+    for (; i < k; i++) {
+        if (s[i] < '0' || s[i] > '9') bad_num(p, n, line);
+        if (__builtin_mul_overflow(v, (int64_t)10, &v) || __builtin_sub_overflow(v, (int64_t)(s[i] - '0'), &v)) bad_num(p, n, line);
+    }
+    if (!neg) { if (v == INT64_MIN) bad_num(p, n, line); v = -v; }
+    return v;
+}
+double jubo_parse_float(const uint8_t *p, int64_t n, int32_t line) {
+    const uint8_t *s = p; int64_t k = n;
+    char *t = trimmed(&s, &k);
+    int dig = 0;
+    for (int64_t i = 0; i < k; i++) {
+        char c = t[i];
+        if (c >= '0' && c <= '9') dig = 1;
+        else if (c == '.') {}
+        else if ((c == '-' || c == '+') && (i == 0 || t[i - 1] == 'e' || t[i - 1] == 'E')) {}
+        else if ((c == 'e' || c == 'E') && dig) {}
+        else bad_num(p, n, line);
+    }
+    char *end;
+    double v = strtod(t, &end);
+    if (!dig || *end || end == t) bad_num(p, n, line);
+    free(t);
+    return v;
+}
+double jubo_clock(void) {
+#ifdef _WIN32
+    LARGE_INTEGER f, c;
+    QueryPerformanceFrequency(&f); QueryPerformanceCounter(&c);
+    return (double)c.QuadPart / (double)f.QuadPart;
+#else
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return (double)t.tv_sec + (double)t.tv_nsec * 1e-9;
+#endif
+}
+
+/* ---- parallel loops: a pool that hands out ranges ---- */
+typedef void (*Body)(void *, int64_t, int64_t);
+static struct { Body f; void *ctx; int64_t next, hi, step; int gen, busy, n; } job;
+static _Thread_local int in_par;
+#ifdef _WIN32
+static CRITICAL_SECTION mu; static CONDITION_VARIABLE cv_go, cv_done;
+#define LOCK() EnterCriticalSection(&mu)
+#define UNLOCK() LeaveCriticalSection(&mu)
+#define WAIT(c) SleepConditionVariableCS(&c, &mu, INFINITE)
+#define WAKE(c) WakeAllConditionVariable(&c)
+#else
+static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER; static pthread_cond_t cv_go = PTHREAD_COND_INITIALIZER, cv_done = PTHREAD_COND_INITIALIZER;
+#define LOCK() pthread_mutex_lock(&mu)
+#define UNLOCK() pthread_mutex_unlock(&mu)
+#define WAIT(c) pthread_cond_wait(&c, &mu)
+#define WAKE(c) pthread_cond_broadcast(&c)
+#endif
+static void drain(void) {
+    for (;;) {
+        LOCK();
+        int64_t a = job.next;
+        if (a >= job.hi) { UNLOCK(); return; }
+        int64_t b = job.hi - a > job.step ? a + job.step : job.hi;
+        job.next = b;
+        Body f = job.f; void *c = job.ctx;
+        UNLOCK();
+        f(c, a, b);
+    }
+}
+static void worker(void) {
+    in_par = 1;
+    int seen = 0;
+    LOCK();
+    for (;;) {
+        while (job.gen == seen) WAIT(cv_go);
+        seen = job.gen;
+        UNLOCK();
+        drain();
+        LOCK();
+        if (--job.busy == 0) WAKE(cv_done);
+    }
+}
+#ifdef _WIN32
+static DWORD WINAPI worker_w(void *p) { (void)p; worker(); return 0; }
+#else
+static void guard_stack(void);
+static void *worker_p(void *p) { (void)p; guard_stack(); worker(); return 0; }
+#endif
+static void start_pool(void) {
+    int n;
+#ifdef _WIN32
+    SYSTEM_INFO si; GetSystemInfo(&si); n = (int)si.dwNumberOfProcessors;
+#else
+    n = (int)sysconf(_SC_NPROCESSORS_ONLN);
+#endif
+    char *e = getenv("JUBO_THREADS");
+    if (e && atoi(e) > 0) n = atoi(e);
+    if (n > 256) n = 256;
+    int made = 0;
+    for (int i = 1; i < n; i++) {
+#ifdef _WIN32
+        HANDLE h = CreateThread(0, (SIZE_T)64 << 20, worker_w, 0, STACK_SIZE_PARAM_IS_A_RESERVATION, 0);
+        if (!h) break;
+        CloseHandle(h);
+#else
+        pthread_attr_t a; pthread_t t;
+        pthread_attr_init(&a);
+        pthread_attr_setstacksize(&a, (size_t)64 << 20);
+        if (pthread_create(&t, &a, worker_p, 0)) break;
+        pthread_detach(t);
+#endif
+        made++;
+    }
+    job.n = made + 1;
+}
+void jubo_par(Body f, void *ctx, int64_t lo, int64_t hi) {
+    if (lo >= hi) return;
+    if (in_par) { f(ctx, lo, hi); return; }
+    if (!job.n) start_pool();
+    uint64_t total = (uint64_t)hi - (uint64_t)lo;
+    if (job.n == 1 || total == 1) { in_par = 1; f(ctx, lo, hi); in_par = 0; return; }
+    LOCK();
+    job.f = f; job.ctx = ctx; job.next = lo; job.hi = hi;
+    uint64_t step = total / ((uint64_t)job.n * 8);
+    job.step = step ? (int64_t)step : 1;
+    job.busy = job.n - 1;
+    job.gen++;
+    WAKE(cv_go);
+    UNLOCK();
+    in_par = 1;
+    drain();
+    in_par = 0;
+    LOCK();
+    while (job.busy) WAIT(cv_done);
+    UNLOCK();
+}
+
+/* ---- start: a large guarded stack, and a message when it runs out ---- */
+static const char SO[] = "멈춤: 함수 호출이 너무 깊음 (스택 넘침)\n";
+#ifdef _WIN32
+static LONG WINAPI on_fault(EXCEPTION_POINTERS *e) {
+    if (e->ExceptionRecord->ExceptionCode == EXCEPTION_STACK_OVERFLOW) {
+        DWORD w;
+        if (outn) WriteFile(GetStdHandle(STD_OUTPUT_HANDLE), outb, (DWORD)outn, &w, 0);
+        WriteFile(GetStdHandle(STD_ERROR_HANDLE), SO, sizeof SO - 1, &w, 0);
+        TerminateProcess(GetCurrentProcess(), 101);
+    }
+    return EXCEPTION_CONTINUE_SEARCH;
+}
+static volatile int finished;
+static DWORD WINAPI start(void *p) { (void)p; ULONG g = 65536; SetThreadStackGuarantee(&g); jubo_main(); flush_out(); finished = 1; return 0; }
+int main(int argc, char **argv) {
+    g_argc = argc; g_argv = argv;
+    InitializeCriticalSection(&trap_mu); InitializeCriticalSection(&mu);
+    InitializeConditionVariable(&cv_go); InitializeConditionVariable(&cv_done);
+    _setmode(_fileno(stdout), _O_BINARY); _setmode(_fileno(stdin), _O_BINARY);
+    SetConsoleOutputCP(CP_UTF8);
+    AddVectoredExceptionHandler(1, on_fault);
+    HANDLE h = CreateThread(0, (SIZE_T)1 << 30, start, 0, STACK_SIZE_PARAM_IS_A_RESERVATION, 0);
+    if (!h) { start(0); return 0; }
+    WaitForSingleObject(h, INFINITE);
+    return finished ? 0 : 101;
+}
+#else
+static void on_fault(int sig, siginfo_t *si, void *u) {
+    (void)si; (void)u;
+    if (outn) { ssize_t r = write(1, outb, outn); (void)r; }
+    ssize_t r = write(2, SO, sizeof SO - 1); (void)r; (void)sig;
+    _exit(101);
+}
+static void guard_stack(void) {
+    stack_t ss; memset(&ss, 0, sizeof ss);
+    static _Thread_local char alt[65536];
+    ss.ss_size = sizeof alt; ss.ss_sp = alt;
+    sigaltstack(&ss, 0);
+}
+static void *start(void *p) { (void)p; guard_stack(); jubo_main(); flush_out(); return 0; }
+int main(int argc, char **argv) {
+    g_argc = argc; g_argv = argv;
+    struct sigaction sa; memset(&sa, 0, sizeof sa);
+    sa.sa_sigaction = on_fault; sa.sa_flags = SA_SIGINFO | SA_ONSTACK;
+    sigaction(SIGSEGV, &sa, 0); sigaction(SIGBUS, &sa, 0);
+    pthread_attr_t a; pthread_t t;
+    pthread_attr_init(&a);
+    if (pthread_attr_setstacksize(&a, (size_t)1 << 30) || pthread_create(&t, &a, start, 0)) { start(0); return 0; }
+    pthread_join(t, 0);
+    return 0;
+}
+#endif

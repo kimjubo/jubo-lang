@@ -1,0 +1,4 @@
+fn eat(own a: [i64]) {}
+fn main() { let a = [1]
+ if len(a) > 0 { eat(a) }
+ print(len(a)) }

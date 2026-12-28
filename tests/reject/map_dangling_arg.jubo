@@ -1,0 +1,6 @@
+fn g(mut m: Map<i64, str>) -> i64 { clear(mut m)
+ return 1 }
+fn f(s: str, n: i64) { print(s, n) }
+fn main() { var m: Map<i64, str> = map()
+ m[1] = "a"
+ f(m[1], g(mut m)) }
