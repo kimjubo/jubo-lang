@@ -1,0 +1,7 @@
+// 인자는 준 그대로 온다. run.sh가 이 시험에만 인자를 준다.
+fn main() {
+    for a in args() { write("[", a, "]") }
+    print()
+    let a = args()
+    assert(len(a) == 5 && a[0] == "가 나" && a[1] == "" && a[2] == "*.md" && a[3] == "q\"q" && a[4] == "c\\")
+}

@@ -1,0 +1,4 @@
+fn main() {
+    var s = ""
+    if _try_read("x", mut s) { print(s) }
+}

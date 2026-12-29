@@ -1,0 +1,4 @@
+fn main() {
+    var a = [0; 4]
+    par for i in 0..len(a) { if exists("x{i}") { a[i] = 1 } }
+}

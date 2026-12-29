@@ -8,14 +8,22 @@
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#include <shellapi.h>
+#include <objbase.h>
 #include <io.h>
 #include <fcntl.h>
+#include <time.h>
 #else
 #include <pthread.h>
 #include <signal.h>
 #include <unistd.h>
 #include <time.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <dirent.h>
 #include <sys/resource.h>
+#include <sys/stat.h>
+#include <sys/wait.h>
 #endif
 
 typedef struct { uint8_t *data; int64_t len; int64_t cap; } Vec;
@@ -333,6 +341,330 @@ double jubo_parse_float(const uint8_t *p, int64_t n, int32_t line) {
     free(t);
     return v;
 }
+
+/* ---- the outside world: failure is 0, never a stop. host.rs gives the same answers ---- */
+static void set_text(Vec *v, const char *p, size_t n) {
+    v->data = get(n + 1);
+    if (n) memcpy(v->data, p, n);
+    v->len = (int64_t)n; v->cap = (int64_t)n + 1;
+}
+static void drop_text(Vec *v) { if (v->cap) put(v->data, (size_t)v->cap); v->data = 0; v->len = v->cap = 0; }
+static void add_name(Vec *v, const char *p) {
+    if (v->len == v->cap) jubo_grow(v, v->len + 1, sizeof(Vec));
+    set_text((Vec *)v->data + v->len++, p, strlen(p));
+}
+static int by_bytes(const void *a, const void *b) { const Vec *x = a, *y = b; return jubo_strcmp(x->data, x->len, y->data, y->len); }
+static int32_t give_names(Vec *out, Vec *v, int ok) {
+    if (!ok) {
+        for (int64_t i = 0; i < v->len; i++) drop_text((Vec *)v->data + i);
+        if (v->cap) put(v->data, (size_t)v->cap * sizeof(Vec));
+        return 0;
+    }
+    if (v->len > 1) qsort(v->data, (size_t)v->len, sizeof(Vec), by_bytes);
+    *out = *v;
+    return 1;
+}
+static int32_t give_file(Vec *out, FILE *f) {
+    if (!f) return 0;
+    Vec v;
+    slurp(&v, f);
+    int ok = !ferror(f);
+    fclose(f);
+    if (ok) *out = v; else drop_text(&v);
+    return ok;
+}
+/* Text no system call can take: a zero byte inside. */
+static int has_nul(const uint8_t *p, int64_t n) { return n && memchr(p, 0, (size_t)n); }
+int64_t jubo_now(void) {
+#ifdef _WIN32
+    return (int64_t)time(0);
+#else
+    struct timespec t;
+    clock_gettime(CLOCK_REALTIME, &t);
+    return (int64_t)t.tv_sec;
+#endif
+}
+#ifdef _WIN32
+static wchar_t *wide(const uint8_t *p, int64_t n) {
+    if (n > 1 << 28 || has_nul(p, n)) return 0;
+    int k = n ? MultiByteToWideChar(CP_UTF8, 0, (const char *)p, (int)n, 0, 0) : 0;
+    wchar_t *w = xmalloc(((size_t)k + 1) * sizeof *w);
+    if (k) MultiByteToWideChar(CP_UTF8, 0, (const char *)p, (int)n, w, k);
+    w[k] = 0;
+    return w;
+}
+static char *narrow(const wchar_t *w) {
+    int k = WideCharToMultiByte(CP_UTF8, 0, w, -1, 0, 0, 0, 0);
+    char *s = xmalloc((size_t)k + 1);
+    WideCharToMultiByte(CP_UTF8, 0, w, -1, s, k, 0, 0);
+    s[k] = 0;
+    return s;
+}
+/* The whole path with backslashes, leaving room for a few more letters. Frees w. */
+static wchar_t *full(wchar_t *w) {
+    DWORD k = w && *w ? GetFullPathNameW(w, 0, 0, 0) : 0;
+    wchar_t *r = k ? xmalloc(((size_t)k + 16) * sizeof *r) : 0;
+    if (r && !GetFullPathNameW(w, k, r, 0)) { free(r); r = 0; }
+    free(w);
+    return r;
+}
+/* A path for file functions, which need a prefix when it is long. */
+static wchar_t *wpath(const uint8_t *p, int64_t n) {
+    wchar_t *w = full(wide(p, n));
+    if (!w || wcslen(w) < 240 || !wcsncmp(w, L"\\\\?\\", 4) || !wcsncmp(w, L"\\\\.\\", 4)) return w;
+    int net = !wcsncmp(w, L"\\\\", 2);
+    wchar_t *r = xmalloc((wcslen(w) + 24) * sizeof *r);
+    wcscpy(r, net ? L"\\\\?\\UNC\\" : L"\\\\?\\");
+    wcscat(r, net ? w + 2 : w);
+    free(w);
+    return r;
+}
+int32_t jubo_list_dir(const uint8_t *p, int64_t n, Vec *out) {
+    wchar_t *w = wpath(p, n);
+    if (!w) return 0;
+    size_t k = wcslen(w);
+    wcscpy(w + k, w[k - 1] == L'\\' ? L"*" : L"\\*");
+    WIN32_FIND_DATAW d;
+    HANDLE h = FindFirstFileW(w, &d);
+    DWORD e = GetLastError();
+    free(w);
+    Vec v = {0, 0, 0};
+    /* An empty drive has no entries at all, not even "." */
+    if (h == INVALID_HANDLE_VALUE) return give_names(out, &v, e == ERROR_FILE_NOT_FOUND);
+    do {
+        if (!wcscmp(d.cFileName, L".") || !wcscmp(d.cFileName, L"..")) continue;
+        char *s = narrow(d.cFileName);
+        add_name(&v, s);
+        free(s);
+    } while (FindNextFileW(h, &d));
+    e = GetLastError();
+    FindClose(h);
+    return give_names(out, &v, e == ERROR_NO_MORE_FILES);
+}
+int32_t jubo_exists(const uint8_t *p, int64_t n) {
+    wchar_t *w = wpath(p, n);
+    if (!w) return 0;
+    HANDLE h = CreateFileW(w, 0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, 0, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, 0);
+    int ok = h != INVALID_HANDLE_VALUE;
+    if (ok) CloseHandle(h);
+    else if (GetLastError() == ERROR_SHARING_VIOLATION || GetLastError() == ERROR_ACCESS_DENIED) ok = GetFileAttributesW(w) != INVALID_FILE_ATTRIBUTES;
+    free(w);
+    return ok;
+}
+int32_t jubo_try_read(const uint8_t *p, int64_t n, Vec *out) {
+    wchar_t *w = wpath(p, n);
+    FILE *f = w ? _wfopen(w, L"rb") : 0;
+    free(w);
+    return give_file(out, f);
+}
+int32_t jubo_env(const uint8_t *p, int64_t n, Vec *out) {
+    if (!n || memchr(p, '=', (size_t)n)) return 0;
+    wchar_t *w = wide(p, n), *b = 0;
+    if (!w) return 0;
+    DWORD cap = 256, k;
+    int ok;
+    for (;;) {
+        b = xmalloc(cap * sizeof *b);
+        b[0] = 0;
+        SetLastError(0);
+        k = GetEnvironmentVariableW(w, b, cap);
+        ok = k || !GetLastError();
+        if (k < cap) break;
+        free(b);
+        cap = k + 1;
+    }
+    if (ok) { char *s = narrow(b); set_text(out, s, strlen(s)); free(s); }
+    free(b); free(w);
+    return ok;
+}
+static void add_bytes(Vec *v, const char *p, int64_t n) {
+    if (v->cap - v->len < n) jubo_grow(v, v->len + n, 1);
+    memcpy(v->data + v->len, p, (size_t)n);
+    v->len += n;
+}
+static int ends(const uint8_t *p, int64_t n, const char *e) { return n >= 4 && !_strnicmp((const char *)p + n - 4, e, 4); }
+/* Join arguments the way C programs split them. */
+static int join(Vec *o, const Vec *a, int64_t n, int exe) {
+    for (int64_t i = 0; i < n; i++) {
+        const uint8_t *s = a[i].data;
+        int64_t k = a[i].len;
+        int quote = !k;
+        if (has_nul(s, k)) return 0;
+        for (int64_t j = 0; j < k; j++) {
+            uint8_t c = s[j];
+            /* cmd.exe reads the line again for batch files, and nothing makes these safe there. */
+            if (!exe && (c == '"' || c == '%' || c == '\r' || c == '\n')) return 0;
+            int plain = (c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || strchr("-_./\\:", c);
+            quote |= exe ? strchr(" \t\n\v\"", c) != 0 : !plain;
+        }
+        if (i) add_bytes(o, " ", 1);
+        if (!quote) { add_bytes(o, (const char *)s, k); continue; }
+        add_bytes(o, "\"", 1);
+        int64_t back = 0;
+        for (int64_t j = 0; j < k; j++) {
+            if (s[j] == '"') for (int64_t m = 0; m <= back; m++) add_bytes(o, "\\", 1);
+            back = s[j] == '\\' ? back + 1 : 0;
+            add_bytes(o, (const char *)s + j, 1);
+        }
+        while (back--) add_bytes(o, "\\", 1);
+        add_bytes(o, "\"", 1);
+    }
+    return 1;
+}
+static int32_t shell(const wchar_t *file, const wchar_t *args, const wchar_t *dir) {
+    HRESULT com = CoInitializeEx(0, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+    SHELLEXECUTEINFOW s;
+    memset(&s, 0, sizeof s);
+    s.cbSize = sizeof s;
+    /* No message box on failure, and done before this returns: the program may end next. */
+    s.fMask = SEE_MASK_FLAG_NO_UI | SEE_MASK_NOASYNC;
+    s.lpFile = file; s.lpParameters = args; s.lpDirectory = dir; s.nShow = SW_SHOWNORMAL;
+    flush_out();
+    int ok = ShellExecuteExW(&s) != 0;
+    if (SUCCEEDED(com)) CoUninitialize();
+    return ok;
+}
+/* ShellExecute rather than CreateProcess: it also starts shortcuts and asks for administrator rights. */
+int32_t jubo_run(const uint8_t *f, int64_t fn, const Vec *a, int64_t n, const uint8_t *d, int64_t dn) {
+    wchar_t *file = fn ? wide(f, fn) : 0, *dir = 0, *args = 0;
+    Vec line = {0, 0, 0};
+    int32_t ok = 0;
+    if (file && wcspbrk(file, L"/\\")) file = full(file);
+    if (!file) goto end;
+    if (dn) {
+        dir = full(wide(d, dn));
+        DWORD t = dir ? GetFileAttributesW(dir) : INVALID_FILE_ATTRIBUTES;
+        if (t == INVALID_FILE_ATTRIBUTES || !(t & FILE_ATTRIBUTE_DIRECTORY)) goto end;
+    }
+    if (!join(&line, a, n, ends(f, fn, ".exe") || ends(f, fn, ".com"))) goto end;
+    args = wide(line.data, line.len);
+    if (args) ok = shell(file, args, dir);
+end:
+    drop_text(&line);
+    free(file); free(dir); free(args);
+    return ok;
+}
+int32_t jubo_open(const uint8_t *p, int64_t n) {
+    wchar_t *w = wide(p, n);
+    int32_t ok = w && shell(w, 0, 0);
+    free(w);
+    return ok;
+}
+#else
+static char *path_of(const uint8_t *p, int64_t n) { return n && !has_nul(p, n) ? cstr(p, n) : 0; }
+int32_t jubo_list_dir(const uint8_t *p, int64_t n, Vec *out) {
+    char *name = path_of(p, n);
+    DIR *d = name ? opendir(name) : 0;
+    free(name);
+    if (!d) return 0;
+    Vec v = {0, 0, 0};
+    struct dirent *e;
+    while (errno = 0, e = readdir(d)) if (strcmp(e->d_name, ".") && strcmp(e->d_name, "..")) add_name(&v, e->d_name);
+    int ok = !errno;
+    closedir(d);
+    return give_names(out, &v, ok);
+}
+int32_t jubo_exists(const uint8_t *p, int64_t n) {
+    char *name = path_of(p, n);
+    struct stat s;
+    int ok = name && !stat(name, &s);
+    free(name);
+    return ok;
+}
+int32_t jubo_try_read(const uint8_t *p, int64_t n, Vec *out) {
+    char *name = path_of(p, n);
+    FILE *f = name ? fopen(name, "rb") : 0;
+    free(name);
+    return give_file(out, f);
+}
+int32_t jubo_env(const uint8_t *p, int64_t n, Vec *out) {
+    char *name = path_of(p, n);
+    const char *v = name && !strchr(name, '=') ? getenv(name) : 0;
+    free(name);
+    if (v) set_text(out, v, strlen(v));
+    return v != 0;
+}
+/* Fork twice so that nobody has to collect the exit status later. A pipe that closes itself
+   on a successful exec tells whether the program really started. Everything that needs
+   memory happens before the fork: other threads may hold the allocator's lock. */
+static int32_t spawn(const char *file, char **argv, const char *dir) {
+    const char *path = strchr(file, '/') ? 0 : getenv("PATH");
+    if (!path) path = strchr(file, '/') ? "" : "/bin:/usr/bin";
+    char *buf = xmalloc(strlen(path) + strlen(file) + 2);
+    int p[2], ok = 0;
+    flush_out();
+    if (pipe(p)) { free(buf); return 0; }
+    fcntl(p[0], F_SETFD, FD_CLOEXEC); fcntl(p[1], F_SETFD, FD_CLOEXEC);
+    pid_t kid = fork();
+    if (kid == 0) {
+        int w = fcntl(p[1], F_DUPFD_CLOEXEC, 3); /* out of the way of 0, 1 and 2 */
+        pid_t k = w < 0 ? -1 : fork();
+        if (k > 0) _exit(0);
+        int null = k ? -1 : open("/dev/null", O_RDWR), why = ENOENT;
+        if (null >= 0 && dup2(null, 0) >= 0 && dup2(null, 1) >= 0 && dup2(null, 2) >= 0 && (!*dir || !chdir(dir))) {
+            if (null > 2) close(null);
+            setpgid(0, 0); /* Ctrl+C for this program is not for that one */
+            if (strchr(file, '/')) execv(file, argv);
+            else for (const char *s = path;; s++) {
+                size_t m = strcspn(s, ":");
+                memcpy(buf, s, m);
+                if (m) buf[m++] = '/';
+                strcpy(buf + m, file);
+                execv(buf, argv);
+                if (errno != ENOENT && errno != EACCES && errno != ENOTDIR) break;
+                s += strcspn(s, ":");
+                if (!*s) break;
+            }
+            why = errno;
+        }
+        ssize_t r = write(w < 0 ? p[1] : w, &why, sizeof why); (void)r;
+        _exit(127);
+    }
+    close(p[1]);
+    if (kid > 0) {
+        char c; ssize_t r; int st;
+        while (waitpid(kid, &st, 0) < 0 && errno == EINTR) {}
+        while ((r = read(p[0], &c, 1)) < 0 && errno == EINTR) {}
+        ok = r == 0;
+    }
+    close(p[0]);
+    free(buf);
+    return ok;
+}
+int32_t jubo_run(const uint8_t *f, int64_t fn, const Vec *a, int64_t n, const uint8_t *d, int64_t dn) {
+    char *file = path_of(f, fn), *dir = has_nul(d, dn) ? 0 : cstr(d, dn);
+    char **argv = xmalloc(((size_t)n + 2) * sizeof *argv);
+    int ok = file && dir;
+    /* A path is looked up from the current folder, not from dir. */
+    if (ok && file[0] != '/' && strchr(file, '/')) {
+        char *here = getcwd(0, 0);
+        if (here) {
+            char *t = xmalloc(strlen(here) + strlen(file) + 2);
+            strcpy(t, here); strcat(t, "/"); strcat(t, file);
+            free(file); file = t;
+        } else ok = 0;
+        free(here);
+    }
+    argv[0] = file;
+    for (int64_t i = 0; i < n; i++) { argv[i + 1] = has_nul(a[i].data, a[i].len) ? 0 : cstr(a[i].data, a[i].len); ok &= argv[i + 1] != 0; }
+    argv[n + 1] = 0;
+    if (ok) ok = spawn(file, argv, dir);
+    for (int64_t i = 0; i < n; i++) free(argv[i + 1]);
+    free(argv); free(file); free(dir);
+    return ok;
+}
+int32_t jubo_open(const uint8_t *p, int64_t n) {
+    char *u = path_of(p, n);
+#ifdef __APPLE__
+    char *argv[] = {"open", u, 0};
+#else
+    char *argv[] = {"xdg-open", u, 0};
+#endif
+    int32_t ok = u && spawn(argv[0], argv, "");
+    free(u);
+    return ok;
+}
+#endif
 double jubo_clock(void) {
 #ifdef _WIN32
     LARGE_INTEGER f, c;
@@ -456,12 +788,24 @@ static LONG WINAPI on_fault(EXCEPTION_POINTERS *e) {
 }
 static volatile int finished;
 static DWORD WINAPI start(void *p) { (void)p; ULONG g = 65536; SetThreadStackGuarantee(&g); jubo_main(); flush_out(); finished = 1; return 0; }
+/* main's own argv is in the PC's old code page, which loses letters, and may have * expanded. */
+static void wide_args(void) {
+    int n;
+    wchar_t **w = CommandLineToArgvW(GetCommandLineW(), &n);
+    if (!w) return;
+    char **v = xmalloc(((size_t)n + 1) * sizeof *v);
+    for (int i = 0; i < n; i++) v[i] = narrow(w[i]);
+    v[n] = 0;
+    LocalFree(w);
+    g_argc = n; g_argv = v;
+}
 int main(int argc, char **argv) {
     g_argc = argc; g_argv = argv;
     InitializeCriticalSection(&trap_mu); InitializeCriticalSection(&mu);
     InitializeConditionVariable(&cv_go); InitializeConditionVariable(&cv_done);
     _setmode(_fileno(stdout), _O_BINARY); _setmode(_fileno(stdin), _O_BINARY);
     SetConsoleOutputCP(CP_UTF8);
+    wide_args();
     AddVectoredExceptionHandler(1, on_fault);
     HANDLE h = CreateThread(0, (SIZE_T)1 << 30, start, 0, STACK_SIZE_PARAM_IS_A_RESERVATION, 0);
     if (!h) { start(0); return 0; }

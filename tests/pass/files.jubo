@@ -1,0 +1,65 @@
+// 파일과 환경. JUBO_T는 run.sh가 주는 빈 폴더.
+fn show(o: Option<str>) {
+    match o { Some(s) => print("있음 [{s}]")
+        None => print("없음") }
+}
+fn names(dir: str) {
+    match list_dir(dir) {
+        Some(v) => { write(len(v), "개:")
+            for n in v { write(" ", n) }
+            print() }
+        None => print("목록 없음")
+    }
+}
+fn main() {
+    let t = or(env("JUBO_T"), "")
+    assert(t != "", "JUBO_T가 필요함. tests/run.sh로 돌릴 것")
+    names(t)
+    for n in ["나 다.txt", "b", "가.txt", "B", ".숨김", "a"] { write_file("{t}/{n}", n) }
+    write_file("{t}/빈 것", "")
+    names(t)
+    names("{t}/")
+    names("{t}/a")
+    names("{t}/없는 폴더")
+    names("")
+    print(exists(t), exists("{t}/가.txt"), exists("{t}/없음"), exists("{t}/a/b"), exists(""))
+    show(try_read("{t}/나 다.txt"))
+    show(try_read("{t}/빈 것"))
+    show(try_read("{t}/없음"))
+    show(try_read(t))
+    show(try_read(""))
+
+    // 0이 든 이름은 앞부분만 보지 않고 거절한다.
+    var z = "{t}/a"
+    push(mut z, 0)
+    push(mut z, 'x')
+    print(exists(z), is_some(try_read(z)), is_some(list_dir(z)), is_some(env(z)), run(z, [], ""), run("true", [clone(z)], ""), run("true", [], z))
+
+    var big = ""
+    for i in 0..50000 { append(mut big, "줄 {i}\n") }
+    write_file("{t}/big", big)
+    print(or(try_read("{t}/big"), "") == big)
+    // UTF-8이 아닌 내용도 그대로.
+    var raw = ""
+    for i in 0..256 { push(mut raw, i as u8) }
+    write_file("{t}/raw", raw)
+    print(or(try_read("{t}/raw"), "") == raw)
+
+    // 여러 번 받아도 앞의 것이 망가지지 않는다.
+    var all: [Option<str>] = []
+    for n in or(list_dir(t), []) { push(mut all, try_read("{t}/{n}")) }
+    var total = 0
+    for o in all { match o { Some(s) => total += len(s)
+        None => total -= 1 } }
+    print(len(all), total)
+
+    show(env("JUBO_EMPTY"))
+    show(env("JUBO_WORD"))
+    show(env("JUBO_없는 이름"))
+    show(env(""))
+    show(env("JUBO_WORD=값"))
+
+    let n = now()
+    assert(n > 1700000000 && n < 100000000000, "시계가 이상함")
+    assert(now() - n < 60 && now() >= n)
+}

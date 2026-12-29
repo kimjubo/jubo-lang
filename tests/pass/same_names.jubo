@@ -1,0 +1,11 @@
+// 기본 함수와 같은 이름을 직접 만들어 써도 된다. 0.3 전에 쓴 프로그램이 그대로 돈다.
+struct Env { run: i64 }
+fn run(n: i64) -> i64 { return n + 1 }
+fn env(e: Env) -> i64 { return e.run }
+fn now() -> str { return "지금" }
+fn exists(a: [i64], x: i64) -> bool { for v in a { if v == x { return true } }
+    return false }
+fn main() {
+    let list_dir = 3
+    print(run(list_dir), env(Env { run: 5 }), now(), exists([1, 2], 2))
+}

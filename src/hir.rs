@@ -101,6 +101,14 @@ pub enum B {
     Len, Push, Pop, Clear, Clone, Str, Concat, Append, Substr, Swap, Sum,
     Sqrt, Sin, Cos, Exp, Ln, Pow, Floor, Ceil, Abs, Min, Max,
     Assert, Fail, ReadFile, WriteFile, Args, Clock, Input, ParseInt, ParseFloat, Truncate, Hash,
+    /// Used by the prelude only. The ones that fetch something fill a place and return whether it worked.
+    ListDir, Exists, TryRead, Env, Now, Run, Open,
+}
+impl B {
+    /// Prints, or touches files or other programs. Not allowed in parallel loops.
+    pub fn outside(self) -> bool {
+        matches!(self, B::Write | B::ReadFile | B::WriteFile | B::Input | B::ListDir | B::Exists | B::TryRead | B::Run | B::Open)
+    }
 }
 
 #[derive(Debug, Clone)]

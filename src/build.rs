@@ -78,7 +78,8 @@ pub fn compile(p: &Program, out: &Path, o: &Opts) -> Result<(), String> {
     let mut c = Command::new(clang());
     c.arg(format!("-O{}", o.level)).args(cpu_flag(o)).arg("-Wno-override-module").arg(&ll).arg(&rt).arg("-o").arg(out);
     if asan { c.arg("-fsanitize=address"); }
-    if !cfg!(windows) { c.args(["-lm", "-lpthread"]); }
+    // The target, not this machine, decides: JUBO_CLANG may be a cross compiler.
+    c.args(if target.contains("windows") { ["-lshell32", "-lole32"] } else { ["-lm", "-lpthread"] });
     let r = run(&mut c);
     let _ = std::fs::remove_file(&ll);
     r.map(|_| ())
