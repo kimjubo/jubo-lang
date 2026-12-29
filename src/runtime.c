@@ -788,12 +788,24 @@ static LONG WINAPI on_fault(EXCEPTION_POINTERS *e) {
 }
 static volatile int finished;
 static DWORD WINAPI start(void *p) { (void)p; ULONG g = 65536; SetThreadStackGuarantee(&g); jubo_main(); flush_out(); finished = 1; return 0; }
+/* main's own argv is in the PC's old code page, which loses letters, and may have * expanded. */
+static void wide_args(void) {
+    int n;
+    wchar_t **w = CommandLineToArgvW(GetCommandLineW(), &n);
+    if (!w) return;
+    char **v = xmalloc(((size_t)n + 1) * sizeof *v);
+    for (int i = 0; i < n; i++) v[i] = narrow(w[i]);
+    v[n] = 0;
+    LocalFree(w);
+    g_argc = n; g_argv = v;
+}
 int main(int argc, char **argv) {
     g_argc = argc; g_argv = argv;
     InitializeCriticalSection(&trap_mu); InitializeCriticalSection(&mu);
     InitializeConditionVariable(&cv_go); InitializeConditionVariable(&cv_done);
     _setmode(_fileno(stdout), _O_BINARY); _setmode(_fileno(stdin), _O_BINARY);
     SetConsoleOutputCP(CP_UTF8);
+    wide_args();
     AddVectoredExceptionHandler(1, on_fault);
     HANDLE h = CreateThread(0, (SIZE_T)1 << 30, start, 0, STACK_SIZE_PARAM_IS_A_RESERVATION, 0);
     if (!h) { start(0); return 0; }
