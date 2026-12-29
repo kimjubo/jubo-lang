@@ -92,13 +92,14 @@ pub fn check(mods: Vec<Module>, files: Vec<String>) -> Res<Program> {
             if f.name == "main" && mi == 0 && !(f.params.is_empty() && f.ret.is_none() && f.tps.is_empty()) { return err(f.line, "main은 인자와 반환값이 없어야 함"); }
         }
     }
-    // Declarations without type parameters are checked even if nothing uses them.
+    // Declarations without type parameters are checked even if nothing uses them, except
+    // the prelude's functions, which would only make every program bigger.
     for (mi, m) in mods.iter().enumerate() {
         for (i, s) in m.structs.iter().enumerate() { if s.tps.is_empty() { g.inst_type(TDef::Struct((mi, i)), vec![], s.line)?; } }
         for (i, e) in m.enums.iter().enumerate() { if e.tps.is_empty() { g.inst_type(TDef::Enum((mi, i)), vec![], e.line)?; } }
     }
     for (mi, m) in mods.iter().enumerate() {
-        for (i, f) in m.fns.iter().enumerate() { if f.tps.is_empty() { g.inst_fn((mi, i), vec![], f.line)?; } }
+        for (i, f) in m.fns.iter().enumerate() { if f.tps.is_empty() && mi != PRELUDE { g.inst_fn((mi, i), vec![], f.line)?; } }
     }
     let mut fns: Vec<Option<Func>> = vec![];
     let mut tests = vec![];
@@ -134,11 +135,11 @@ pub fn check(mods: Vec<Module>, files: Vec<String>) -> Res<Program> {
     Ok(Program { files, types: g.types, fns, main, tests })
 }
 
-/// Functions called from a parallel loop must not print or touch files, directly or not.
+/// Functions called from a parallel loop must not print, touch files or start programs, directly or not.
 fn par_calls(fns: &[Func]) -> Res<()> {
     let mut io: Vec<bool> = vec![false; fns.len()];
     for (i, f) in fns.iter().enumerate() {
-        walk_exprs(&f.body, &mut |e| if matches!(e.k, K::Builtin(B::Write | B::ReadFile | B::WriteFile | B::Input, _)) { io[i] = true; });
+        walk_exprs(&f.body, &mut |e| if matches!(e.k, K::Builtin(b, _) if b.outside()) { io[i] = true; });
     }
     loop {
         let mut changed = false;
@@ -154,7 +155,7 @@ fn par_calls(fns: &[Func]) -> Res<()> {
                     if *par {
                         let mut bad = None;
                         walk_exprs(body, &mut |e| if let K::Call(f, _) = e.k { if io[f] { bad = Some((e.line, f)); } });
-                        if let Some((l, f)) = bad { return err(l, format!("par for에서는 {}@을 부를 수 없음. 안에서 출력하거나 파일을 씀", fns[f].name)); }
+                        if let Some((l, f)) = bad { return err(l, format!("par for에서는 {}@을 부를 수 없음. 안에서 출력하거나 파일, 다른 프로그램을 다룸", fns[f].name)); }
                     }
                     find(body, fns, io)?;
                 }
@@ -384,6 +385,14 @@ fn scalar_name(n: &str) -> Option<Ty> {
     Some(match n { "bool" => BOOL, "i64" => I64, "i32" => I32, "u8" => U8, "u32" => U32, "u64" => U64, "f64" => F64, "str" => STR, _ => return None })
 }
 
+/// Built-ins that only the prelude can call.
+fn hidden(n: &str) -> Option<B> {
+    Some(match n {
+        "_hash" => B::Hash, "_list_dir" => B::ListDir, "_exists" => B::Exists, "_try_read" => B::TryRead, "_env" => B::Env,
+        "_now" => B::Now, "_run" => B::Run, "_open" => B::Open,
+        _ => return None,
+    })
+}
 fn builtin(n: &str) -> Option<B> {
     Some(match n {
         "print" | "write" => B::Write, "len" => B::Len, "push" => B::Push, "pop" => B::Pop, "clear" => B::Clear,
@@ -1112,7 +1121,7 @@ impl<'a> Fx<'a> {
     }
     fn call(&mut self, n: &str, args: &[Ex], want: Option<Ty>, line: u32) -> Res<Expr> {
         if let Some(at) = self.g.fdef.get(&(self.env.module, n.to_string())).copied() { return self.call_at(at, n, args, want, line); }
-        if n == "_hash" && self.env.module == PRELUDE { return self.builtin(B::Hash, n, args, want, line); }
+        if self.env.module == PRELUDE { if let Some(b) = hidden(n) { return self.builtin(b, n, args, want, line); } }
         if let Some(b) = builtin(n) { return self.builtin(b, n, args, want, line); }
         match self.g.fdef.get(&(PRELUDE, n.to_string())).copied() {
             Some(at) if !private(n) => self.call_at(at, n, args, want, line),
@@ -1278,9 +1287,27 @@ impl<'a> Fx<'a> {
             B::Clock => { count(0, 0)?; mk(vec![], F64) }
             B::Input => { count(0, 0)?; mk(vec![], STR) }
             B::Hash => { count(1, 1)?; let e = self.expr(&args[0], None)?; mk(vec![Arg::Read(e)], U64) }
+            B::Now => { count(0, 0)?; mk(vec![], I64) }
+            B::Exists | B::Open => { count(1, 1)?; let e = self.expr(&args[0], Some(STR))?; self.expect(&e, STR)?; mk(vec![Arg::Read(e)], BOOL) }
+            B::ListDir | B::TryRead | B::Env => {
+                count(2, 2)?;
+                let e = self.expr(&args[0], Some(STR))?;
+                self.expect(&e, STR)?;
+                let Ek::Mut(x) = &args[1].k else { return err(line, format!("내부 오류: {n}")) };
+                let p = self.place(x)?;
+                self.writable(&p, line)?;
+                mk(vec![Arg::Read(e), Arg::Mut(p)], BOOL)
+            }
+            B::Run => {
+                count(3, 3)?;
+                let list = self.g.types.intern(T::Arr(STR));
+                let mut out = vec![];
+                for (a, t) in args.iter().zip([STR, list, STR]) { let e = self.expr(a, Some(t))?; self.expect(&e, t)?; out.push(Arg::Read(e)); }
+                mk(out, BOOL)
+            }
             B::Concat => err(line, "내부 오류: concat"),
         }?;
-        if self.par.is_some() && matches!(b, B::Write | B::ReadFile | B::WriteFile | B::Input) {
+        if self.par.is_some() && b.outside() {
             return err(line, format!("par for에서는 {n}@을 쓸 수 없음. 순서가 섞임"));
         }
         if let K::Builtin(_, a) = &r.k { self.conflicts(a, line)?; }

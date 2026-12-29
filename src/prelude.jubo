@@ -12,6 +12,41 @@ fn or<T>(o: Option<T>, own d: T) -> T {
         None => return d }
 }
 
+// 바깥 세상. 안 되면 멈추지 않고 None이나 false를 준다.
+fn list_dir(path: str) -> Option<[str]> {
+    var out: [str] = []
+    if _list_dir(path, mut out) { return Option.Some(out) }
+    return Option.None
+}
+fn exists(path: str) -> bool { return _exists(path) }
+fn try_read(path: str) -> Option<str> {
+    var out = ""
+    if _try_read(path, mut out) { return Option.Some(out) }
+    return Option.None
+}
+fn env(name: str) -> Option<str> {
+    var out = ""
+    if _env(name, mut out) { return Option.Some(out) }
+    return Option.None
+}
+fn now() -> i64 { return _now() }
+fn run(file: str, args: [str], dir: str) -> bool { return _run(file, args, dir) }
+fn open_url(url: str) -> bool { return _is_url(url) && _open(url) }
+// 이름://... 꼴만. 운영체제에 그대로 넘기므로 파일 경로나 file:은 막는다.
+fn _is_url(s: str) -> bool {
+    for c in s { if c <= 32 || c == 127 || c == '"' { return false } }
+    var low = ""
+    for c in s {
+        if c == ':' { break }
+        let up = c >= 'A' && c <= 'Z'
+        let letter = up || (c >= 'a' && c <= 'z')
+        if !letter && (len(low) == 0 || !((c >= '0' && c <= '9') || c == '+' || c == '-' || c == '.')) { return false }
+        if up { push(mut low, c + 32) } else { push(mut low, c) }
+    }
+    let n = len(low)
+    return n > 0 && low != "file" && len(s) > n + 3 && substr(s, n, n + 3) == "://"
+}
+
 // 넣은 순서대로 _keys와 _vals에 쌓고, _slots에서 찾는다.
 // 한 칸은 해시 위쪽 32비트와 (자리 번호 + 1). 0은 빈 칸.
 struct Map<K, V> { _keys: [K], _vals: [V], _slots: [u64] }

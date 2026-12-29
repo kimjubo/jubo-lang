@@ -62,6 +62,13 @@ declare void @jubo_args(ptr nocapture) nounwind
 declare i64 @jubo_parse_int(ptr nocapture readonly, i64, i32) nounwind
 declare double @jubo_parse_float(ptr nocapture readonly, i64, i32) nounwind
 declare double @jubo_clock() nounwind
+declare i32 @jubo_list_dir(ptr nocapture readonly, i64, ptr nocapture) nounwind
+declare i32 @jubo_try_read(ptr nocapture readonly, i64, ptr nocapture) nounwind
+declare i32 @jubo_env(ptr nocapture readonly, i64, ptr nocapture) nounwind
+declare i32 @jubo_exists(ptr nocapture readonly, i64) nounwind
+declare i32 @jubo_open(ptr nocapture readonly, i64) nounwind
+declare i32 @jubo_run(ptr nocapture readonly, i64, ptr nocapture readonly, i64, ptr nocapture readonly, i64) nounwind
+declare i64 @jubo_now() nounwind
 declare void @jubo_par(ptr, ptr, i64, i64) nounwind
 
 ; Byte size of n elements, refusing sizes no machine has.
@@ -1596,6 +1603,26 @@ impl<'c, 'a> Fg<'c, 'a> {
                 Val::None
             }
             B::Clock => Val::S(self.def("call double @jubo_clock()")),
+            B::Now => Val::S(self.def("call i64 @jubo_now()")),
+            B::ListDir | B::TryRead | B::Env => {
+                let f = match b { B::ListDir => "list_dir", B::TryRead => "try_read", _ => "env" };
+                let (d, n) = self.arg_parts(&args[0]);
+                let Val::Ptr(out) = self.arg_ex(&args[1]) else { return Val::None };
+                let r = self.def(format!("call i32 @jubo_{f}(ptr {d}, i64 {n}, ptr {out})"));
+                Val::S(self.def(format!("icmp ne i32 {r}, 0")))
+            }
+            B::Exists | B::Open => {
+                let (d, n) = self.arg_parts(&args[0]);
+                let r = self.def(format!("call i32 @jubo_{}(ptr {d}, i64 {n})", if b == B::Exists { "exists" } else { "open" }));
+                Val::S(self.def(format!("icmp ne i32 {r}, 0")))
+            }
+            B::Run => {
+                let (f, fl) = self.arg_parts(&args[0]);
+                let (a, n) = self.arg_parts(&args[1]);
+                let (d, dl) = self.arg_parts(&args[2]);
+                let r = self.def(format!("call i32 @jubo_run(ptr {f}, i64 {fl}, ptr {a}, i64 {n}, ptr {d}, i64 {dl})"));
+                Val::S(self.def(format!("icmp ne i32 {r}, 0")))
+            }
             B::ParseInt | B::ParseFloat => {
                 let (d, n) = self.arg_parts(&args[0]);
                 let (r, f) = if b == B::ParseInt { ("i64", "int") } else { ("double", "float") };

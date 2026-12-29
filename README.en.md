@@ -114,6 +114,7 @@ a=2 b=1
 - **Parameters:** `a: T` borrows for reading, `mut a: T` borrows for changing, `own a: T` takes the value.
 - **Several files:** `use cart` loads `cart.jubo` next to the main file, used as `cart.name`. Names starting with `_` stay private to their file.
 - **Failures:** integer overflow, a bad index, division by zero or a missing map key stops the program with a reason and a line number (exit code 101).
+- **The outside world:** `list_dir`, `exists`, `try_read`, `env`, `now`, `run(file, [args], dir)` and `open_url` never stop the program. They return `None` or `false` when something fails. `run` does not wait for the program it starts.
 
 ## Compared with Blood
 
@@ -149,7 +150,7 @@ Median times in seconds for the same algorithms, measured alternately against Bl
 
 ## What is missing
 
-Closures, constraints on generic types, package management, networking and graphical interfaces. This is version 0.2.1 and the syntax may change. Nobody outside the project has reviewed it, so do not use it for anything important.
+Closures, constraints on generic types, package management, networking and graphical interfaces. This is version 0.3.0 and the syntax may change. Nobody outside the project has reviewed it, so do not use it for anything important.
 
 ## License
 

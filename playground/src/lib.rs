@@ -27,7 +27,9 @@ pub extern "C" fn run() -> i32 {
     if jobs.is_empty() { out("fn main()이 없음".as_bytes()); return 1; }
     for (name, f) in jobs {
         let mut sink = |b: &[u8]| out(b);
-        if let Err(t) = jubo::interp::Interp::new(&p, &mut sink, vec![], Some(vec![]), 1000, clock).run(f) {
+        let mut it = jubo::interp::Interp::new(&p, &mut sink, vec![], Some(vec![]), 1000, clock);
+        it.web = true;
+        if let Err(t) = it.run(f) {
             out(if t.line > 0 { format!("멈춤: {} ({})", t.msg, jubo::ast::show_line(&p.files, t.line)) } else { format!("멈춤: {}", t.msg) }.as_bytes());
             return 2;
         }

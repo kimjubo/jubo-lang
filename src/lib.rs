@@ -4,6 +4,7 @@ pub mod ast;
 pub mod build;
 pub mod check;
 pub mod hir;
+pub mod host;
 pub mod interp;
 pub mod lexer;
 pub mod load;

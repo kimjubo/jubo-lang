@@ -1,0 +1,5 @@
+fn go(i: i64) -> bool { return run("true", [str(i)], "") }
+fn main() {
+    var a = [0; 4]
+    par for i in 0..len(a) { if go(i) { a[i] = 1 } }
+}

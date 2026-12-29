@@ -2,6 +2,7 @@
 //! and native code is tested against it.
 use crate::ast::{BinOp, Mode, UnOp};
 use crate::hir::*;
+use crate::{ast, host};
 use std::rc::Rc;
 
 #[derive(Debug, Clone)]
@@ -20,6 +21,10 @@ pub struct Trap { pub msg: String, pub line: u32 }
 type R<T> = Result<T, Trap>;
 fn trap<T>(line: u32, m: impl Into<String>) -> R<T> { Err(Trap { msg: m.into(), line }) }
 
+/// Prelude functions that need more than a web page has.
+const OUTSIDE: [&str; 7] = ["list_dir", "exists", "try_read", "env", "now", "run", "open_url"];
+fn no_web<T>(name: &str, line: u32) -> R<T> { trap(line, format!("웹 실습판에서는 쓸 수 없음: {name}. 컴퓨터에 설치한 Jubo에서만 됨")) }
+
 enum Go { Next, Break, Continue, Return(V) }
 
 pub struct Interp<'a> {
@@ -32,6 +37,8 @@ pub struct Interp<'a> {
     max_depth: usize,
     /// Steps left; None is unlimited.
     pub fuel: Option<u64>,
+    /// In a web page: no files, environment or other programs.
+    pub web: bool,
     clock: fn() -> f64,
 }
 type Fr = Vec<V>;
@@ -93,7 +100,7 @@ pub fn parse_float(b: &[u8]) -> Option<f64> {
 
 impl<'a> Interp<'a> {
     pub fn new(p: &'a Program, sink: &'a mut dyn FnMut(&[u8]), args: Vec<String>, input: Option<Vec<u8>>, max_depth: usize, clock: fn() -> f64) -> Self {
-        Interp { p, out: vec![], sink, args, input, depth: 0, max_depth, fuel: None, clock }
+        Interp { p, out: vec![], sink, args, input, depth: 0, max_depth, fuel: None, web: false, clock }
     }
     pub fn run(&mut self, f: usize) -> R<()> {
         let r = self.call(f, vec![]).map(|_| ());
@@ -307,6 +314,9 @@ impl<'a> Interp<'a> {
                 V::A(Rc::new(vec![x; n as usize]))
             }
             K::Call(f, args) => {
+                let fd = &self.p.fns[*f];
+                // Told here and not in the prelude, so that the line is the caller's.
+                if self.web && ast::split_line(fd.line).0 == 1 && OUTSIDE.contains(&fd.name.as_str()) { return no_web(&fd.name, e.line); }
                 let mut vals = vec![];
                 let mut back = vec![];
                 for (i, a) in args.iter().enumerate() {
@@ -422,6 +432,8 @@ impl<'a> Interp<'a> {
             }
             B::Assert => { if !matches!(v[0], V::B(true)) { return trap(line, lossy(&bytes(&v[1]))); } V::U }
             B::Fail => return trap(line, lossy(&bytes(&v[0]))),
+            B::ReadFile if self.web => return no_web("read_file", line),
+            B::WriteFile if self.web => return no_web("write_file", line),
             B::ReadFile => {
                 let n = lossy(&bytes(&v[0]));
                 match std::fs::read(&n) { Ok(b) => V::S(Rc::new(b)), Err(_) => return trap(line, format!("파일을 읽을 수 없음: {n}")) }
@@ -433,6 +445,27 @@ impl<'a> Interp<'a> {
             }
             B::Args => V::A(Rc::new(self.args.iter().map(|a| V::S(Rc::new(a.clone().into_bytes()))).collect())),
             B::Clock => V::F((self.clock)()),
+            B::Now => V::I(host::now() as i128),
+            B::Exists => V::B(host::exists(&bytes(&v[0]))),
+            B::ListDir | B::TryRead | B::Env => {
+                let p = bytes(&v[0]);
+                let got = match b {
+                    B::ListDir => host::list_dir(&p).map(|l| V::A(Rc::new(l.into_iter().map(|n| V::S(Rc::new(n))).collect()))),
+                    B::TryRead => host::try_read(&p).map(|s| V::S(Rc::new(s))),
+                    _ => host::env(&p).map(|s| V::S(Rc::new(s))),
+                };
+                let ok = got.is_some();
+                if let (Some(x), Some((l, st))) = (got, pl) { set(&mut fr[l], &st, x); }
+                V::B(ok)
+            }
+            B::Run | B::Open => {
+                (self.sink)(&self.out);
+                self.out.clear();
+                V::B(match (b, v.get(1)) {
+                    (B::Run, Some(V::A(a))) => host::run(&bytes(&v[0]), &a.iter().map(|x| bytes(x).to_vec()).collect::<Vec<_>>(), &bytes(&v[2])),
+                    _ => host::open(&bytes(&v[0])),
+                })
+            }
             B::Input => {
                 let b = match self.input.take() { Some(b) => b, None => { let mut b = vec![]; let _ = std::io::Read::read_to_end(&mut std::io::stdin(), &mut b); b } };
                 self.input = Some(vec![]);

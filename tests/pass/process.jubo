@@ -1,0 +1,36 @@
+// 다른 프로그램 실행. 기다리지 않으므로 결과 파일이 생길 때까지 본다.
+fn wait(path: str) -> str {
+    let start = clock()
+    while clock() - start < 20.0 {
+        match try_read(path) { Some(s) => return clone(s)
+            None => {} }
+    }
+    return "안 생김"
+}
+fn main() {
+    let t = or(env("JUBO_T"), "")
+    assert(t != "", "JUBO_T가 필요함. tests/run.sh로 돌릴 것")
+    let all = "printf '[%s]' \"$@\" > tmp && mv tmp out"
+    print(run("sh", ["-c", all, "x", "a b", "\"따옴표\"", "", "$HOME *", "c\\", "'"], t))
+    print(wait("{t}/out"))
+
+    // 경로로 적으면 dir이 아니라 지금 폴더에서 찾는다.
+    print(run("tests/pass/child.sh", ["하나"], t))
+    print(wait("{t}/child"))
+    print(run("./tests/pass/child.sh", ["{t}/child2"], ""))
+    print(wait("{t}/child2"))
+
+    print("실패:", run("jubo-없는-프로그램", [], ""), run("", [], ""), run("tests/없음", [], ""), run("tests", [], ""), run("tests/run.sh.없음", [], ""))
+    print("폴더 없음:", run("true", [], "{t}/없음"), run("true", [], "tests/pass/child.sh"))
+    print("실행할 수 없는 파일:", run("tests/pass/files.jubo", [], ""))
+    // 기다리지 않는다.
+    let a = clock()
+    print(run("sleep", ["3"], ""), clock() - a < 2.0)
+
+    // run.sh가 PATH 맨 앞에 가짜 xdg-open을 둔다.
+    print(open_url("https://example.com/?a=1&b=%20"))
+    print(wait("{t}/url"))
+    for u in ["", "https", "https:", "https://", "://a", "example.com", "C:/a.exe", "C:\\a.exe", "/bin/sh", "-h", "file:///bin/sh", "FILE:///bin/sh", "https://a b", "https://a\"b", "1a://x", "가://x", "javascript:alert(1)"] {
+        if open_url(u) { print("막아야 함:", u) }
+    }
+}
